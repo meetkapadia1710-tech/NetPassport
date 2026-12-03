@@ -1,0 +1,2 @@
+Pinging 198.51.100.1 with 32 bytes of data:
+Reply from 198.51.100.1: bytes=32 time<1ms TTL=64

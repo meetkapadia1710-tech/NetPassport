@@ -33,3 +33,16 @@ Baseline: the Phase 0 gate passed before the probe changes.
 
 All 26 Phase 1 integration cases passed in three consecutive runs. The
 isolated chaos container was removed and the clean probe stayed healthy.
+
+## Phase 2 · Client core and M1/M2
+
+Baseline: the Phase 1 gate passed before the client changes.
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | Ruff I001 classified the installable client package as a third-party import. | Added the client source directory to Ruff's first-party roots. | Fail at Ruff. |
+| 2 | No gate failures. The smoke result exposed a zero-millisecond median on Windows and HTTP connection fallback inflated the loopback throughput timing. | Moved RTT and throughput timing to the high-resolution performance counter and reused the address that answered probe discovery. | Pass. 58 unit and 31 integration cases passed, along with the CLI smoke check. |
+| 3 | None | Ran the gate with the timing and connection changes. | Pass. 58 cumulative unit cases, 31 cumulative integration cases, and the CLI smoke check. The smoke showed a nonzero loopback RTT and skipped Wi-Fi because Windows location permission was unavailable. |
+
+The clean, delayed, and lossy Phase 2 integration cases passed in three
+consecutive runs. All temporary quality probe containers were removed.

@@ -2,3 +2,14 @@
 name = "netpassport-client"
 version = "0.0.0"
 requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pydantic>=2,<3",
+    "rich>=13,<16",
+    "typer>=0.16,<1",
+]
+
+[project.scripts]
+netpassport = "netpassport.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["netpassport*"]

@@ -1,0 +1,10 @@
+There is 1 interface on the system:
+
+    Name : Wi-Fi
+    State : Connected
+    SSID  : Campus Example
+    AP BSSID : 02:33:44:55:66:77
+    Band : 5 GHz
+    Channel : 149
+    Radio type : 802.11ax
+    Signal : 84 %

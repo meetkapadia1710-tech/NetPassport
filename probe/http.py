@@ -30,6 +30,13 @@ async def serve_http(
             if (method, path) == (b"GET", b"/v1/probe/config"):
                 await respond(writer, "200 OK", metadata)
                 return
+            if (method, path) == (b"GET", b"/v1/probe/captive"):
+                writer.write(
+                    b"HTTP/1.1 204 No Content\r\nX-NetPassport-Probe: captive-v1\r\n"
+                    b"Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+                )
+                await writer.drain()
+                return
             if (method, path) != (b"POST", b"/v1/probe/echo"):
                 await respond(writer, "404 Not Found", {"error": "unknown endpoint"})
                 return

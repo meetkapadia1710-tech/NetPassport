@@ -1,0 +1,116 @@
+import asyncio
+from collections.abc import Awaitable, Callable
+
+import pytest
+
+from netpassport.models import CheckEntry, CheckResult, ScanReport
+from netpassport.runner import Check, run_scan
+
+pytestmark = pytest.mark.unit
+
+
+class StubCheck(Check):
+    module = "M1"
+
+    def __init__(
+        self,
+        name: str,
+        action: Callable[[], Awaitable[CheckResult]],
+        timeout: float = 1,
+    ) -> None:
+        self.name = name
+        self.action = action
+        self.timeout = timeout
+
+    async def run(self) -> CheckResult:
+        return await self.action()
+
+
+async def succeeds() -> CheckResult:
+    return CheckResult(status="ok", value={"count": 1})
+
+
+def test_check_exception_stays_local_and_scan_round_trips() -> None:
+    async def raises() -> CheckResult:
+        raise RuntimeError("192.0.2.12")
+
+    report = asyncio.run(
+        run_scan([StubCheck("raises", raises), StubCheck("good", succeeds)])
+    )
+    assert [(item.name, item.status) for item in report.checks] == [
+        ("raises", "fail"),
+        ("good", "ok"),
+    ]
+    assert report.checks[0].error == "Check could not complete (RuntimeError)."
+    assert "192.0.2.12" not in report.model_dump_json()
+    assert ScanReport.model_validate_json(report.model_dump_json()) == report
+
+
+def test_check_timeout_cancels_hanging_check() -> None:
+    cancelled = False
+
+    async def hangs() -> CheckResult:
+        nonlocal cancelled
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled = True
+        return CheckResult(status="ok")
+
+    report = asyncio.run(
+        run_scan(
+            [StubCheck("hangs", hangs, 0.03), StubCheck("good", succeeds)], budget=1
+        )
+    )
+    assert [(item.status, item.error) for item in report.checks] == [
+        ("fail", "Check timed out."),
+        ("ok", None),
+    ]
+    assert cancelled
+
+
+def test_global_budget_cancels_active_and_queued_checks() -> None:
+    started: list[str] = []
+    progress: list[CheckEntry] = []
+
+    async def hangs() -> CheckResult:
+        started.append("active")
+        await asyncio.Event().wait()
+        return CheckResult(status="ok")
+
+    async def queued() -> CheckResult:
+        started.append("queued")
+        return CheckResult(status="ok")
+
+    report = asyncio.run(
+        run_scan(
+            [StubCheck("active", hangs), StubCheck("queued", queued)],
+            budget=0.05,
+            concurrency=1,
+            on_result=progress.append,
+        )
+    )
+    assert started == ["active"]
+    assert progress == report.checks
+    assert all(item.status == "fail" for item in report.checks)
+    assert all(item.error == "Scan budget exhausted." for item in report.checks)
+
+
+def test_checks_can_run_concurrently() -> None:
+    async def exercise() -> ScanReport:
+        both_started = asyncio.Event()
+        started = 0
+
+        async def check() -> CheckResult:
+            nonlocal started
+            started += 1
+            if started == 2:
+                both_started.set()
+            await both_started.wait()
+            return CheckResult(status="ok")
+
+        return await run_scan(
+            [StubCheck("one", check), StubCheck("two", check)], concurrency=2
+        )
+
+    assert [item.status for item in asyncio.run(exercise()).checks] == ["ok", "ok"]

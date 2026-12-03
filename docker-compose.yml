@@ -80,6 +80,17 @@ services:
       - "127.0.0.1:28000:28000"
       - "127.0.0.1:28443:28443"
 
+  probe-quality:
+    <<: *probe
+    profiles: ["test"]
+    environment:
+      PROBE_HOST: 0.0.0.0
+      PROBE_PORT_OFFSET: "30000"
+      PROBE_CHAOS: ${PROBE_QUALITY_CHAOS:-}
+    ports:
+      - "127.0.0.1:38000:38000"
+      - "127.0.0.1:35000:35000/udp"
+
 volumes:
   postgres-data:
   redis-data:

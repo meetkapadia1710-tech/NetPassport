@@ -104,7 +104,7 @@ def load_config(env: Mapping[str, str]) -> Config:
     targets = {f"tcp:{port}": "tcp" for port in tcp_ports}
     targets.update({f"udp:{port}": "udp" for port in udp_ports})
     targets.update({"dns": "dns", "http": "http", "tls": "tls"})
-    chaos = parse_chaos(env.get("PROBE_CHAOS", "{}"), targets)
+    chaos = parse_chaos(env.get("PROBE_CHAOS") or "{}", targets)
     return Config(
         host, offset, tcp_ports, udp_ports, dns_port, http_port, tls_port, chaos
     )

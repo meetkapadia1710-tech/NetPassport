@@ -1,0 +1,9 @@
+There is 1 interface on the system:
+
+    Name                   : Wi-Fi
+    State                  : connected
+    SSID                   : Example Lab
+    BSSID                  : 02:11:22:33:44:55
+    Radio type             : 802.11n
+    Channel                : 11
+    Signal                 : 67%
