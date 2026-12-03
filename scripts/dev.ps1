@@ -10,7 +10,7 @@ Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     switch ($Action) {
         'Up' {
-            docker compose up -d --wait --wait-timeout 120
+            docker compose up -d --build --wait --wait-timeout 120
             exit $LASTEXITCODE
         }
         'Down' {

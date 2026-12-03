@@ -26,6 +26,60 @@ services:
     volumes:
       - redis-data:/data
 
+  probe: &probe
+    build: ./probe
+    image: netpassport-probe:local
+    environment:
+      PROBE_HOST: 0.0.0.0
+      PROBE_PORT_OFFSET: "10000"
+    ports:
+      - "127.0.0.1:10022:10022"
+      - "127.0.0.1:10025:10025"
+      - "127.0.0.1:10080:10080"
+      - "127.0.0.1:10443:10443"
+      - "127.0.0.1:10465:10465"
+      - "127.0.0.1:10587:10587"
+      - "127.0.0.1:10993:10993"
+      - "127.0.0.1:18080:18080"
+      - "127.0.0.1:10053:10053/udp"
+      - "127.0.0.1:10443:10443/udp"
+      - "127.0.0.1:13478:13478/udp"
+      - "127.0.0.1:15000:15000/udp"
+      - "127.0.0.1:18000:18000"
+      - "127.0.0.1:18443:18443"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import os, urllib.request;
+          port = 8000 + int(os.environ["PROBE_PORT_OFFSET"]);
+          urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/probe/config", timeout=2).close()
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  probe-chaos:
+    <<: *probe
+    profiles: ["test"]
+    environment:
+      PROBE_HOST: 0.0.0.0
+      PROBE_PORT_OFFSET: "20000"
+      PROBE_CHAOS: >-
+        {"tcp:22":{"mode":"refuse"},"tcp:25":{"mode":"blackhole"},
+        "tcp:80":{"delay_ms":250},"udp:443":{"drop_pct":100},
+        "udp:5000":{"drop_pct":35},"tls":{"mode":"wrong_cert"},"dns":{"mode":"dns_tamper"}}
+    ports:
+      - "127.0.0.1:20025:20025"
+      - "127.0.0.1:20080:20080"
+      - "127.0.0.1:20443:20443"
+      - "127.0.0.1:20053:20053/udp"
+      - "127.0.0.1:20443:20443/udp"
+      - "127.0.0.1:25000:25000/udp"
+      - "127.0.0.1:28000:28000"
+      - "127.0.0.1:28443:28443"
+
 volumes:
   postgres-data:
   redis-data:
