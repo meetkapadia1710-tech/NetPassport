@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install gate tools
+        run: |
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --group dev
+      - name: Start Compose services
+        run: ./scripts/dev.ps1 -Action Up
+      - name: Run all phase gates
+        run: ./scripts/gate.ps1 -All
+      - name: Stop Compose services
+        if: always()
+        run: ./scripts/dev.ps1 -Action Down

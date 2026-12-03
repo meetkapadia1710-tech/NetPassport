@@ -1,0 +1,31 @@
+[project]
+name = "netpassport"
+version = "0.0.0"
+requires-python = ">=3.12,<3.13"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.13,<2",
+    "pytest>=8.3,<10",
+    "ruff>=0.9,<1",
+]
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+
+[tool.pytest.ini_options]
+minversion = "8.3"
+addopts = "--strict-config --strict-markers --import-mode=importlib"
+testpaths = ["client/tests", "server/api/tests", "server/worker/tests", "probe/tests", "web/tests", "tests"]
+markers = [
+    "unit: fast tests without live services",
+    "integration: tests against live local services",
+    "e2e: end-to-end flows through the application",
+]
