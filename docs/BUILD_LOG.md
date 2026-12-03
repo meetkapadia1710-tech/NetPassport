@@ -74,3 +74,16 @@ Baseline: the Phase 3 gate passed before the M4/M5 changes.
 All six Phase 4 integration cases passed in three consecutive runs. The
 clean suite used the Compose probe as a controlled resolver for the system
 DNS comparison. The chaos container was removed after each run.
+
+## Phase 5 · Verdict engine and score
+
+Baseline: the Phase 4 gate passed before the verdict changes.
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | Strict mypy rejected optional source positions and the trace callback type, flagged a redundant status cast, and found an untyped verdict lookup key in integration. | Narrowed source positions before use, typed the recursive trace callback and app keys, and removed the redundant cast. | Fail at mypy. |
+| 2 | None | Ran the cumulative gate and all four CLI chaos scans. | Pass. 169 cumulative unit tests, 42 cumulative integration tests, and four Phase 5 e2e tests passed. Verdict line coverage was 100% (112/112). |
+
+The Phase 5 integration case passed three consecutive runs. The four e2e
+cases verified the printed verdicts for SSH refusal, UDP loss, a wrong TLS
+certificate, and DNS tampering. The temporary chaos probe was removed.

@@ -13,3 +13,6 @@ netpassport = "netpassport.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["netpassport*"]
+
+[tool.setuptools.package-data]
+netpassport = ["verdict_rules.yaml"]

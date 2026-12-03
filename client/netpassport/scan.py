@@ -22,6 +22,7 @@ from netpassport.m5 import (
 from netpassport.models import ScanReport, utc_now
 from netpassport.runner import SCAN_BUDGET, Check, OnResult, run_scan
 from netpassport.transport import ProbeSettings, ProbeTarget, discover
+from netpassport.verdict import assess, load_rules
 
 
 def transport_application_checks(
@@ -87,4 +88,5 @@ async def scan_probe(
     )
     report.created_at = created_at
     report.duration_ms = round((loop.time() - started) * 1000)
+    report.assessment = assess(report.checks, load_rules())
     return report

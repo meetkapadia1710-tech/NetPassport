@@ -54,6 +54,12 @@ def scan(
             progress.update(task, advance=1, description=f"Finished {result.name}")
 
         report = asyncio.run(scan_probe(target, on_result, dns_zone=dns_zone))
+    if report.assessment is not None:
+        console.print(f"Network score: {report.assessment.score}/100")
+        for verdict in report.assessment.verdicts:
+            console.print(
+                Text(f"{verdict.label}: {verdict.status}\n  {verdict.reason}")
+            )
     table = Table(title="NetPassport scan")
     for label in ("Module", "Check", "Result", "Details"):
         table.add_column(label)
