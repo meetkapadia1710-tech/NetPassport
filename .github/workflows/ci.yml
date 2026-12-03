@@ -25,7 +25,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install --group dev
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install -e ./client
+          python -m pip install -e ./client -e ./server
       - name: Start Compose services
         run: ./scripts/dev.ps1 -Action Up
       - name: Run all phase gates

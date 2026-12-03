@@ -1,0 +1,14 @@
+**
+!client/
+!client/pyproject.toml
+!client/netpassport/
+!client/netpassport/**
+!server/
+!server/pyproject.toml
+!server/alembic.ini
+!server/Dockerfile
+!server/netpassport_server/
+!server/netpassport_server/**
+!server/migrations/
+!server/migrations/**
+**/__pycache__/

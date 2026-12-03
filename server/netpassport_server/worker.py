@@ -1,0 +1,90 @@
+import logging
+import signal
+from threading import Event
+from time import monotonic
+from types import FrameType
+from uuid import UUID, uuid4
+
+from redis.exceptions import RedisError
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, sessionmaker
+
+from netpassport_server.queue import Job, ScanQueue, redis_connection
+from netpassport_server.settings import Settings, database, sessions
+from netpassport_server.store import (
+    PoisonJob,
+    mark_failed,
+    process_scan,
+    publish_pending,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def work_job(factory: sessionmaker[Session], queue: ScanQueue, job: Job) -> None:
+    scan_id: UUID | None = None
+    try:
+        scan_id = UUID(job.fields.get("scan_id", ""))
+    except ValueError:
+        reason = "invalid_scan_id"
+    else:
+        try:
+            process_scan(factory, scan_id)
+        except PoisonJob as error:
+            reason = str(error)
+        except SQLAlchemyError:
+            reason = "database_error"
+        else:
+            queue.acknowledge(job)
+            return
+    if job.attempts < queue.settings.max_attempts:
+        logger.warning("Scan job deferred (%s), attempt %d", reason, job.attempts)
+    elif scan_id is None or mark_failed(factory, scan_id):
+        queue.reject(job, scan_id, reason)
+    else:
+        queue.acknowledge(job)
+
+
+def run_worker(factory: sessionmaker[Session], queue: ScanQueue, stop: Event) -> None:
+    consumer = uuid4().hex
+    next_outbox = 0.0
+    needs_group = True
+    while not stop.is_set():
+        try:
+            if needs_group:
+                queue.ensure_group()
+                needs_group = False
+            if monotonic() >= next_outbox:
+                publish_pending(factory, queue)
+                next_outbox = monotonic() + 1
+            for job in queue.read(consumer):
+                if stop.is_set():
+                    break
+                work_job(factory, queue, job)
+        except (SQLAlchemyError, RedisError) as error:
+            logger.warning("Worker will retry after %s", type(error).__name__)
+            needs_group = True
+            stop.wait(0.5)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO)
+    settings = Settings.load()
+    engine = database(settings.database_url)
+    redis = redis_connection(settings.redis_url)
+    stop = Event()
+
+    def stop_worker(signum: int, frame: FrameType | None) -> None:
+        stop.set()
+
+    signal.signal(signal.SIGINT, stop_worker)
+    signal.signal(signal.SIGTERM, stop_worker)
+    try:
+        run_worker(sessions(engine), ScanQueue(redis, settings), stop)
+    finally:
+        redis.close()
+        engine.dispose()
+
+
+if __name__ == "__main__":
+    main()

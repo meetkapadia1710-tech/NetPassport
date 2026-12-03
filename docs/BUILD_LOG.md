@@ -87,3 +87,19 @@ Baseline: the Phase 4 gate passed before the verdict changes.
 The Phase 5 integration case passed three consecutive runs. The four e2e
 cases verified the printed verdicts for SSH refusal, UDP loss, a wrong TLS
 certificate, and DNS tampering. The temporary chaos probe was removed.
+
+## Phase 6 · Backend API, queue, worker, and database
+
+Baseline: the Phase 5 gate passed before the backend changes. Approved dependencies
+were pinned in `server/pyproject.toml` and installed before the Phase 6 gate.
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | Ruff found three import groups split across statements and an overlong database engine call. | Consolidated the imports and wrapped the engine options. | Fail at Ruff. |
+| 2 | Strict mypy inferred incompatible nested container types in the traceroute payload fixture. | Typed the fixture as a JSON payload so nested values use the same representation as the upload model. | Fail at mypy. |
+| 3 | None | Rebuilt Compose and ran the post-install gate. | Pass. 193 cumulative unit and 50 cumulative integration tests passed, along with the backend smoke script. |
+
+All eight Phase 6 integration cases passed in three consecutive runs. Each
+run exercised 50 parallel uploads, verified the five database tables, and
+confirmed that another worker could claim and finish a scan after a kill
+while the original worker was blocked on its database row.

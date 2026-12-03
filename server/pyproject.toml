@@ -2,3 +2,16 @@
 name = "netpassport-server"
 version = "0.0.0"
 requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic>=1.13,<2",
+    "fastapi>=0.115,<1",
+    "netpassport-client==0.0.0",
+    "psycopg[binary]==3.3.9",
+    "pydantic>=2,<3",
+    "redis==8.2.0",
+    "sqlalchemy>=2.0,<2.1",
+    "uvicorn==0.55.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["netpassport_server*"]

@@ -26,3 +26,12 @@ of the upload payload. To see this part of the consent preview, run
 
 The Phase 3 CLI displays the preview locally. The upload workflow is
 scheduled for Phase 7.
+
+## Scan intake
+
+The backend accepts the ASN number or `unknown`, the salted network hash,
+an optional label, and allowlisted measurements. It rejects raw identifiers,
+free-form check errors, and stray fields, including fields inside traceroute
+hops. Public reports omit the network hash. For rate limiting, Redis keeps an
+expiring keyed digest of the connection address. API access logs are disabled
+and forwarding headers do not supply the rate-limit address.
