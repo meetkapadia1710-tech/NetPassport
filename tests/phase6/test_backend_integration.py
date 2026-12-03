@@ -172,6 +172,34 @@ class Backend:
         with launch(["-m", "netpassport_server.worker"], self.env) as (process, _):
             yield process
 
+    @contextmanager
+    def api(self) -> Iterator[None]:
+        args = [
+            "-m",
+            "uvicorn",
+            "netpassport_server.api:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(self.port),
+            "--no-access-log",
+            "--no-proxy-headers",
+        ]
+        with launch(args, self.env) as (process, log):
+
+            def health() -> bool | None:
+                if process.poll() is not None:
+                    log.seek(0)
+                    pytest.fail(log.read().decode(errors="replace"))
+                try:
+                    status, _ = self.request("/healthz")
+                except OSError:
+                    return None
+                return True if status == 200 else None
+
+            wait_for(health, "the test API")
+            yield
+
 
 @pytest.fixture
 def rate_limit(request: pytest.FixtureRequest) -> int:
@@ -179,7 +207,7 @@ def rate_limit(request: pytest.FixtureRequest) -> int:
 
 
 @pytest.fixture
-def backend(rate_limit: int) -> Iterator[Backend]:
+def backend_environment(rate_limit: int) -> Iterator[Backend]:
     with isolated_database() as url:
         command.upgrade(migration_config(url), "head")
         engine = database(url)
@@ -201,37 +229,19 @@ def backend(rate_limit: int) -> Iterator[Backend]:
         redis = redis_connection(settings.redis_url)
         host = Backend(free_port(), env, engine, ScanQueue(redis, settings))
         try:
-            args = [
-                "-m",
-                "uvicorn",
-                "netpassport_server.api:app",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(host.port),
-                "--no-access-log",
-                "--no-proxy-headers",
-            ]
-            with launch(args, env) as (api, log):
-
-                def health() -> bool | None:
-                    if api.poll() is not None:
-                        log.seek(0)
-                        pytest.fail(log.read().decode(errors="replace"))
-                    try:
-                        status, _ = host.request("/healthz")
-                    except OSError:
-                        return None
-                    return True if status == 200 else None
-
-                wait_for(health, "the test API")
-                yield host
+            yield host
         finally:
             keys = list(redis.scan_iter(match=f"{prefix}:*"))
             if keys:
                 redis.delete(*keys)
             redis.close()
             engine.dispose()
+
+
+@pytest.fixture
+def backend(backend_environment: Backend) -> Iterator[Backend]:
+    with backend_environment.api():
+        yield backend_environment
 
 
 def test_migrations_upgrade_and_downgrade_empty_database() -> None:

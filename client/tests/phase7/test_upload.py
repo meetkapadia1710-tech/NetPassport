@@ -1,0 +1,209 @@
+import json
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from netpassport.history import HistoryStore, PendingUpload
+from netpassport.models import CheckEntry, ScanReport
+from netpassport.upload import (
+    BACKOFF,
+    NetworkIdentity,
+    UploadReply,
+    api_base,
+    build_upload_payload,
+    connected_ssid,
+    network_key,
+    try_upload,
+)
+from netpassport.upload_schema import ScanUpload
+
+pytestmark = pytest.mark.unit
+API = "http://127.0.0.1:8000"
+SSID = "Private School Network"
+MAC = "02:33:44:55:66:77"
+IP = "192.168.20.18"
+PUBLIC_IP = "93.184.216.87"
+
+
+def test_payload_strips_raw_ssid_ip_mac_and_unsanitized_check_errors() -> None:
+    report = ScanReport(
+        duration_ms=1200,
+        checks=[
+            CheckEntry(
+                name="wifi",
+                module="M2",
+                status="ok",
+                error=f"{SSID} {MAC}",
+                value={"ssid": SSID, "bssid": MAC, "local_ip": IP, "band_ghz": 5.0},
+            ),
+            CheckEntry(
+                name="tcp_22",
+                module="M4",
+                status="fail",
+                error=PUBLIC_IP,
+                value={"reason": "refused", "handshake_ms": IP},
+            ),
+            CheckEntry(
+                name="traceroute",
+                module="M3",
+                status="ok",
+                value={
+                    "hops": [
+                        {"hop": 1, "rtt_ms": [0.5, None, 1.0], "ip": IP, "mac": MAC}
+                    ]
+                },
+            ),
+            CheckEntry(
+                name="asn",
+                module="M3",
+                status="ok",
+                value={
+                    "asn": 64496,
+                    "asn_name": "Example ISP",
+                    "country": "US",
+                    "ip": PUBLIC_IP,
+                },
+            ),
+        ],
+    )
+    identity = NetworkIdentity(SSID, MAC)
+    payload = build_upload_payload(report, b"x" * 32, identity, "School")
+    wire = payload.model_dump_json(exclude_none=True)
+    assert ScanUpload.model_validate_json(wire) == payload
+    data = json.loads(wire)
+    assert set(data) == {
+        "scan_id",
+        "created_at",
+        "duration_ms",
+        "network_key",
+        "asn",
+        "label",
+        "checks",
+    }
+    assert data["asn"] == 64496
+    assert data["label"] == "School"
+    assert len(data["network_key"]) == 64
+    assert all(
+        secret not in wire for secret in (SSID, MAC, IP, PUBLIC_IP, "Example ISP")
+    )
+    assert {entry["name"]: entry["value"] for entry in data["checks"]} == {
+        "wifi": {"band_ghz": 5.0},
+        "tcp_22": {"reason": "refused"},
+        "traceroute": {"hops": [{"hop": 1, "rtt_ms": [0.5, None, 1.0]}]},
+        "asn": {"asn": 64496},
+    }
+    assert all("error" not in entry for entry in data["checks"])
+    with pytest.raises(ValueError, match="label distinct"):
+        build_upload_payload(report, b"x" * 32, identity, SSID)
+
+
+def test_network_key_stability_and_fallback() -> None:
+    ids = uuid4(), uuid4()
+    salt = b"a" * 32
+    identity = NetworkIdentity(SSID, MAC)
+    first = network_key(salt, identity, 64496, ids[0])
+    assert first == network_key(salt, identity, 64496, ids[1])
+    assert first != network_key(b"b" * 32, identity, 64496, ids[0])
+    assert first != network_key(salt, NetworkIdentity("Other", MAC), 64496, ids[0])
+    assert network_key(salt, NetworkIdentity(), "unknown", ids[0]) != network_key(
+        salt, NetworkIdentity(), "unknown", ids[1]
+    )
+
+
+def test_windows_ssid_is_read_from_connected_interface_only() -> None:
+    interfaces = (
+        "\r\n Name : Radio 1\r\n State : disconnected\r\n SSID : Ignore me\r\n"
+        " Name : Radio 2\r\n State : CONNECTED\r\n"
+        f" BSSID : {MAC}\r\n SSID : {SSID}\r\n"
+    )
+    assert connected_ssid(interfaces) == SSID
+    assert connected_ssid("There is no wireless interface on the system.") is None
+
+
+def test_retry_backoff_schedule_stops_after_budget() -> None:
+    calls: list[PendingUpload] = []
+    pauses: list[float] = []
+    job = PendingUpload(uuid4(), API, "{}")
+
+    def unavailable(pending: PendingUpload) -> UploadReply:
+        calls.append(pending)
+        raise ConnectionRefusedError
+
+    result = try_upload(job, send=unavailable, pause=pauses.append)
+    assert result.status == "queued"
+    assert calls == [job] * (len(BACKOFF) + 1)
+    assert pauses == [0.25, 0.5, 1.0]
+
+
+def test_retry_sends_identical_payload_and_returns_a_valid_report_link() -> None:
+    job = PendingUpload(uuid4(), API, '{"scan_id":"example"}')
+    calls: list[PendingUpload] = []
+    pauses: list[float] = []
+    replies = iter(
+        [UploadReply(503, b""), UploadReply(202, b'{"slug":"a123456789012345"}')]
+    )
+
+    def send(pending: PendingUpload) -> UploadReply:
+        calls.append(pending)
+        return next(replies)
+
+    result = try_upload(job, send=send, pause=pauses.append)
+    assert calls == [job, job]
+    assert pauses == [0.25]
+    assert result.status == "uploaded"
+    assert result.report_url == f"{API}/v1/reports/a123456789012345"
+
+
+def test_permanent_rejections_and_long_rate_limits_do_not_retry() -> None:
+    job = PendingUpload(uuid4(), API, "{}")
+
+    def fail_on_pause(seconds: float) -> None:
+        pytest.fail("Unexpected retry")
+
+    assert (
+        try_upload(job, lambda _: UploadReply(422, b""), fail_on_pause).status
+        == "rejected"
+    )
+    assert (
+        try_upload(job, lambda _: UploadReply(429, b"", 60), fail_on_pause).status
+        == "queued"
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///state",
+        "http://user@127.0.0.1",
+        "https://example.test?data=secret",
+        "http://",
+    ],
+)
+def test_api_url_rejects_non_origin_or_credentials(url: str) -> None:
+    with pytest.raises(ValueError, match="API base URL"):
+        api_base(url)
+
+
+def test_saved_queue_is_scoped_to_original_api_and_completion_clears_payload(
+    tmp_path: Path,
+) -> None:
+    store = HistoryStore(tmp_path / "history.sqlite3")
+    report = ScanReport(duration_ms=0, checks=[])
+    origin = api_base("HTTP://127.0.0.1:8000/")
+    job = PendingUpload(report.scan_id, origin, '{"queued":true}')
+    store.record(report)
+    store.enqueue(job)
+    reloaded = HistoryStore(store.path)
+    assert reloaded.salt() == store.salt()
+    assert reloaded.pending(API) == [job]
+    assert reloaded.pending("https://another.example") == []
+    url = f"{API}/v1/reports/a123456789012345"
+    reloaded.finish(report.scan_id, "uploaded", url, None)
+    reloaded.finish(report.scan_id, "queued", None, "stale duplicate")
+    assert reloaded.pending(API) == []
+    with reloaded.connection() as connection:
+        [row] = connection.execute("SELECT payload, error FROM history").fetchall()
+    assert row == (None, None)
+    [item] = reloaded.recent(10)
+    assert (item.status, item.report_url) == ("uploaded", url)

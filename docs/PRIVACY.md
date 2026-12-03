@@ -24,8 +24,9 @@ of the upload payload. To see this part of the consent preview, run
 > The probe looks up your ISP network. Your IP is not stored. Team Cymru
 > receives only your network prefix.
 
-The Phase 3 CLI displays the preview locally. The upload workflow is
-scheduled for Phase 7.
+The upload consent screen shows this disclosure alongside the exact
+request body and destination. The `--preview-upload` option shows the ASN
+portion by itself.
 
 ## Scan intake
 
@@ -35,3 +36,17 @@ free-form check errors, and stray fields, including fields inside traceroute
 hops. Public reports omit the network hash. For rate limiting, Redis keeps an
 expiring keyed digest of the connection address. API access logs are disabled
 and forwarding headers do not supply the rate-limit address.
+
+## Local queue and network keys
+
+The client stores consented pending payloads in a local SQLite file until
+the backend accepts or rejects them. A queued payload is tied to its original
+API URL and appears in the next upload consent preview for that API.
+
+On Windows, the client can use the connected Wi-Fi name and the gateway MAC
+from the local neighbor cache as input to an HMAC-SHA-256 network key. The
+raw values stay in memory during key derivation. The installation salt is
+random and stored locally. A deployment can share a 32-byte hexadecimal
+secret via `NETPASSPORT_NETWORK_SALT` to group matching networks across
+installations. If the device has no usable network identifier, the key is
+specific to the scan.

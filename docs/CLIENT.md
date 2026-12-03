@@ -45,3 +45,22 @@ records through your DNS. Then run `netpassport scan --probe <your-probe> --dns-
 The client checks the two fixture names for filtering or changed answers,
 then checks a random unregistered name for wildcarding. Without a matching
 operator-selected zone, the system resolver check is skipped.
+
+## Upload and history
+
+```powershell
+netpassport scan --probe localhost --upload --label "Home network"
+netpassport history
+```
+
+The client shows the exact JSON and destination of each upload before asking
+for consent. Use `--yes` for unattended uploads with the same preview.
+`--api` or `NETPASSPORT_API_URL` selects the backend and defaults to
+`http://127.0.0.1:8000`. Successful uploads print a link to the backend report.
+
+When a consented upload encounters a temporary failure, the client retains
+it in a local SQLite queue. The next scan with `--upload` for the same backend
+shows those queued payloads before asking for consent again. Declining leaves
+the earlier entries queued. Use `netpassport history` to see the score,
+upload state, and report link for recent scans. `NETPASSPORT_STATE_DIR`
+overrides the local history directory.

@@ -17,8 +17,15 @@ foreach ($candidate in @('.venv/Scripts/netpassport.exe', '.venv/bin/netpassport
 }
 $scanArguments = @('scan', '--probe', $Probe)
 if ($PreviewUpload) { $scanArguments += '--preview-upload' }
-$output = & $command @scanArguments
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$previousStateDir = $env:NETPASSPORT_STATE_DIR
+try {
+    $env:NETPASSPORT_STATE_DIR = Join-Path $repo '.pytest_cache/netpassport-smoke'
+    $output = & $command @scanArguments
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+finally {
+    $env:NETPASSPORT_STATE_DIR = $previousStateDir
+}
 $output | Out-Host
 $report = $output -join "`n"
 foreach ($expected in (@('NetPassport scan') + $Checks)) {

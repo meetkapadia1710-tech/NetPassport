@@ -73,13 +73,18 @@ def verdict_probe(request: pytest.FixtureRequest) -> Iterator[int]:
     indirect=["verdict_probe"],
 )
 def test_cli_prints_verdict_from_real_chaos_scan(
-    verdict_probe: int, expected: str, reason: str, unaffected: tuple[str, str]
+    verdict_probe: int,
+    expected: str,
+    reason: str,
+    unaffected: tuple[str, str],
+    tmp_path: Path,
 ) -> None:
     entry = shutil.which("netpassport", path=str(Path(sys.executable).parent))
     assert entry is not None
     result = subprocess.run(
         [entry, "scan", "--probe", "127.0.0.1", "--config-port", str(verdict_probe)],
         cwd=ROOT,
+        env={**os.environ, "NETPASSPORT_STATE_DIR": str(tmp_path)},
         capture_output=True,
         text=True,
         timeout=65,

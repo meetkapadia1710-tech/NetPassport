@@ -103,3 +103,40 @@ All eight Phase 6 integration cases passed in three consecutive runs. Each
 run exercised 50 parallel uploads, verified the five database tables, and
 confirmed that another worker could claim and finish a scan after a kill
 while the original worker was blocked on its database row.
+
+### Pre-Phase 7 coverage audit
+
+Ran the eight existing pytest functions below directly by node ID against
+the local Compose services. All 25 cases passed in 17.87 seconds, including
+the parameterized privacy and payload-size cases.
+
+| Requirement | Test | Result |
+| --- | --- | --- |
+| Rate limit returns HTTP 429 | `tests/phase6/test_backend_integration.py::test_per_ip_rate_limit_returns_429` | Pass |
+| Poison message reaches the dead-letter stream | `tests/phase6/test_backend_integration.py::test_poison_message_reaches_dead_letter_after_retries` | Pass |
+| Duplicate scan delivery creates no extra rows | `tests/phase6/test_backend_integration.py::test_post_retry_and_duplicate_delivery_are_idempotent` | Pass |
+| Raw SSID, IP, and MAC are rejected | `server/api/tests/phase6/test_upload_validation.py::test_top_level_privacy_and_schema_fields` and `server/api/tests/phase6/test_upload_validation.py::test_nested_fields_reject_raw_identifiers_and_invalid_values` | Pass |
+| Oversized payload returns HTTP 413 | `server/api/tests/phase6/test_upload_validation.py::test_payload_limit_with_content_length_and_streaming` | Pass |
+| Alembic upgrades and downgrades an empty database | `tests/phase6/test_backend_integration.py::test_migrations_upgrade_and_downgrade_empty_database` | Pass |
+| All 50 parallel POSTs are processed exactly once | `tests/phase6/test_backend_integration.py::test_50_parallel_submissions_are_processed_exactly_once` | Pass |
+
+## Phase 7 · Client upload and history
+
+Before coding, temporarily removed `WifiCheck()` from the registered scan.
+`client/tests/phase2/test_scan_integration.py::test_clean_probe_is_ok` failed
+at the inventory assertion with `Extra items in the right set: 'wifi'`.
+Restored the scanner byte-for-byte and reran the identical test successfully.
+The Phase 6 baseline gate then passed.
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | Ruff E501 in a history SQL statement and the network-key test name. | Wrapped the SQL string and shortened the function name. | Fail at Ruff. |
+| 2 | The chaos upload report used `Details` as its network label because the table-header loop overwrote the CLI's optional label. | Renamed the loop variable and added assertions that the preview preserves explicit labels and omits an unspecified label. | Fail in the Phase 7 e2e smoke. All 52 integration cases passed. |
+| 3 | Ruff E501 in the new assertion for unspecified labels. | Wrapped the assertion without changing its condition. | Fail at Ruff. |
+| 4 | None | Reran the full gate with the corrected upload label. | Pass. 204 cumulative unit and 52 cumulative integration cases passed, along with the Phase 7 chaos upload e2e. |
+
+The Phase 3 ASN preview smoke and all four Phase 5 verdict e2e cases passed
+with isolated history storage. Both Phase 7 integration cases then passed
+three consecutive runs. Each run stopped and restarted an isolated API,
+verified both reports arrived, and confirmed declining consent sent zero
+requests to the backend.

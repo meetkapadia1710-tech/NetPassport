@@ -1,16 +1,28 @@
 import asyncio
+import sqlite3
+import sys
 from typing import Annotated
 
 import typer
+from pydantic import ValidationError
 from rich.console import Console
 from rich.progress import Progress
 from rich.table import Table
 from rich.text import Text
 
 from netpassport.app_wire import normalize_zone
-from netpassport.models import CheckEntry
+from netpassport.history import HistoryStore, PendingUpload, state_path
+from netpassport.models import CheckEntry, ScanReport
 from netpassport.scan import scan_probe
 from netpassport.transport import ProbeTarget
+from netpassport.upload import (
+    DEFAULT_API,
+    api_base,
+    build_upload_payload,
+    deployment_salt,
+    read_network_identity,
+    try_upload,
+)
 from netpassport.upload_preview import ASN_DISCLOSURE, build_asn_upload_payload
 
 app = typer.Typer(help="Measure network capabilities using your own NetPassport probe.")
@@ -19,6 +31,50 @@ app = typer.Typer(help="Measure network capabilities using your own NetPassport 
 @app.callback()
 def root() -> None:
     """NetPassport network scanner."""
+
+
+def upload_scan(
+    report: ScanReport, store: HistoryStore, origin: str, label: str | None, yes: bool
+) -> None:
+    try:
+        secret = deployment_salt() or store.salt()
+        identity = asyncio.run(read_network_identity())
+        payload = build_upload_payload(report, secret, identity, label)
+    except ValidationError:
+        raise typer.BadParameter(
+            "The scan or label could not be prepared for upload."
+        ) from None
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
+    current = PendingUpload(
+        report.scan_id, origin, payload.model_dump_json(exclude_none=True)
+    )
+    queue = [*store.pending(origin), current]
+    typer.echo("Upload consent preview")
+    typer.echo(ASN_DISCLOSURE)
+    for job in queue:
+        typer.echo(f"POST {job.api_url}/v1/scans")
+        typer.echo(job.payload)
+    if not yes:
+        approved = typer.confirm("Upload these scans?", default=False)
+        if not sys.stdin.isatty():
+            typer.echo()
+        if not approved:
+            store.decline(report.scan_id)
+            typer.echo("Upload declined. No scans sent.")
+            return
+
+    store.enqueue(current)
+    for job in queue:
+        outcome = try_upload(job)
+        store.finish(job.scan_id, outcome.status, outcome.report_url, outcome.error)
+        if outcome.report_url is not None:
+            typer.echo(f"Report: {outcome.report_url}")
+        elif outcome.status == "queued":
+            typer.echo(f"Queued locally. {outcome.error}")
+            break
+        else:
+            typer.echo(f"Upload rejected. {outcome.error}")
 
 
 @app.command()
@@ -34,12 +90,28 @@ def scan(
         str | None,
         typer.Option(help="DNS test zone you own and have configured on the probe."),
     ] = None,
+    upload: Annotated[bool, typer.Option(help="Preview and upload this scan.")] = False,
+    yes: Annotated[
+        bool, typer.Option(help="Confirm upload without an interactive prompt.")
+    ] = False,
+    api: Annotated[
+        str, typer.Option(envvar="NETPASSPORT_API_URL", help="Backend API base URL.")
+    ] = DEFAULT_API,
+    label: Annotated[
+        str | None, typer.Option(help="Optional public network label.")
+    ] = None,
 ) -> None:
     """Run the network checks and display a report."""
     try:
         target = ProbeTarget.from_host(probe, config_port)
     except ValueError as error:
         raise typer.BadParameter(str(error), param_hint="--probe") from None
+    origin = None
+    if upload:
+        try:
+            origin = api_base(api)
+        except ValueError as error:
+            raise typer.BadParameter(str(error), param_hint="--api") from None
     if dns_zone is not None:
         try:
             dns_zone = normalize_zone(dns_zone)
@@ -61,8 +133,8 @@ def scan(
                 Text(f"{verdict.label}: {verdict.status}\n  {verdict.reason}")
             )
     table = Table(title="NetPassport scan")
-    for label in ("Module", "Check", "Result", "Details"):
-        table.add_column(label)
+    for column in ("Module", "Check", "Result", "Details"):
+        table.add_column(column)
     styles = {"ok": "green", "warn": "yellow", "fail": "red", "skip": "dim"}
     for result in report.checks:
         details = "; ".join(
@@ -79,10 +151,40 @@ def scan(
             Text(details),
         )
     console.print(table)
-    if preview_upload:
+    if preview_upload and not upload:
         console.print("ASN upload consent preview")
         console.print(ASN_DISCLOSURE)
         console.print_json(data=build_asn_upload_payload(report))
+    try:
+        store = HistoryStore(state_path())
+        store.record(report)
+        if origin is not None:
+            upload_scan(report, store, origin, label, yes)
+    except (OSError, sqlite3.Error):
+        typer.echo("Local scan history could not be saved.", err=True)
+        raise typer.Exit(1) from None
+
+
+@app.command()
+def history(
+    limit: Annotated[
+        int, typer.Option(min=1, max=500, help="Maximum scans to show.")
+    ] = 20,
+) -> None:
+    """Show recent scans, upload status, and available report links."""
+    try:
+        items = HistoryStore(state_path()).recent(limit)
+    except (OSError, sqlite3.Error):
+        typer.echo("Local scan history could not be read.", err=True)
+        raise typer.Exit(1) from None
+    if not items:
+        typer.echo("No scans recorded.")
+        return
+    for item in items:
+        score = f"{item.score}/100" if item.score is not None else "-"
+        typer.echo(f"{item.created_at}  {item.status}  {score}  {item.scan_id}")
+        if item.report_url is not None:
+            typer.echo(f"  {item.report_url}")
 
 
 def main() -> None:
