@@ -28,9 +28,20 @@ MAC addresses in the scan report.
 | M3 path MTU | Uses Windows DF ping over IPv4. When replies and fragmentation messages bracket the limit, the likely MTU is the largest successful ping payload plus 28 bytes for IPv4 and ICMP headers. Timeouts or the Windows payload cap leave a confirmed lower bound. |
 | M3 traceroute | Uses Windows `tracert -d` to the configured probe. The report keeps hop numbers and round-trip times. Unanswered attempts have a null time, and readings such as `<1 ms` are represented by their midpoint. |
 | M3 ASN | Gets ASN number, name, and registry country from the configured probe. Uses `unknown` when the lookup is unavailable. See [privacy details](PRIVACY.md). |
+| M4 TCP and UDP | Times TCP handshakes and validates echoed bytes on the advertised listeners. A TCP handshake of 300 ms or longer sets a possible retransmit hint based on elapsed time. |
+| M5 QUIC and STUN | Checks QUIC Version Negotiation on UDP 443 and a STUN Binding response on UDP 3478. The STUN report includes the mapped address family only. |
+| M5 TLS | Compares the probe TLS certificate against the SHA-256 pin shipped with the client. |
+| M5 DNS | Compares the probe's A and AAAA answers to the advertised fixtures and checks an unregistered name for NXDOMAIN. |
 
 UDP quality warns at 150 ms median latency, 30 ms jitter, or 2% loss. It
 fails at 600 ms median latency, 75 ms jitter, or 10% loss. The report also
 shows the status of each metric. The captive portal response uses a header
 for its marker because HTTP 204 has an empty response body.
 [RFC 9110 §15.3.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.5)
+
+To compare DNS answers with the system resolver, configure a DNS zone you
+control in `PROBE_DNS_ZONE` and publish the probe's advertised A and AAAA
+records through your DNS. Then run `netpassport scan --probe <your-probe> --dns-zone <your-zone>`.
+The client checks the two fixture names for filtering or changed answers,
+then checks a random unregistered name for wildcarding. Without a matching
+operator-selected zone, the system resolver check is skipped.

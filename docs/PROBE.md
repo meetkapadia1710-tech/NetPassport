@@ -15,6 +15,11 @@ HTTP 204 with the expected probe marker in `X-NetPassport-Probe`.
 `GET /v1/probe/asn` returns the observed network's ASN number, name, and
 registry country. It uses the resolver from `/etc/resolv.conf` or a numeric
 address supplied in `PROBE_ASN_RESOLVER`. See [privacy details](PRIVACY.md).
+UDP 443 also responds to the client's QUIC Version Negotiation request.
+UDP 3478 also responds to a STUN Binding request. The remaining datagrams
+on those ports still use the echo service.
+[QUIC Version Negotiation](https://www.rfc-editor.org/rfc/rfc9000.html#section-17.2.1)
+[STUN Binding](https://www.rfc-editor.org/rfc/rfc8489.html#section-6.3)
 
 ## Configuration
 
@@ -30,6 +35,7 @@ uses that offset and binds to all container interfaces.
 | `PROBE_TCP_PORTS` | `22,25,80,443,465,587,993,8080` |
 | `PROBE_UDP_PORTS` | `53,443,3478,5000` |
 | `PROBE_DNS_PORT` | `53` |
+| `PROBE_DNS_ZONE` | `netpassport.test` |
 | `PROBE_HTTP_PORT` | `8000` |
 | `PROBE_TLS_PORT` | `8443` |
 | `PROBE_CHAOS` | `{}` |

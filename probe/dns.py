@@ -1,4 +1,5 @@
 import ipaddress
+import re
 import struct
 from dataclasses import dataclass
 
@@ -6,14 +7,19 @@ HEADER = struct.Struct("!6H")
 A = 1
 AAAA = 28
 IN = 1
-RECORDS = {
-    "probe.netpassport.test": {
-        A: "192.0.2.42",
-        AAAA: "2001:db8::42",
-    },
-    "echo.netpassport.test": {A: "198.51.100.42"},
-}
+DEFAULT_ZONE = "netpassport.test"
+DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
 TAMPERED = {A: "203.0.113.99", AAAA: "2001:db8::99"}
+
+
+def records_for(zone: str) -> dict[str, dict[int, str]]:
+    return {
+        f"probe.{zone}": {A: "192.0.2.42", AAAA: "2001:db8::42"},
+        f"echo.{zone}": {A: "198.51.100.42"},
+    }
+
+
+RECORDS = records_for(DEFAULT_ZONE)
 
 
 @dataclass(frozen=True)
@@ -66,14 +72,19 @@ def parse_question(data: bytes) -> Question | None:
     )
 
 
-def answer(question: Question, *, tamper: bool = False) -> bytes:
-    records = RECORDS.get(question.name)
+def answer(
+    question: Question,
+    *,
+    tamper: bool = False,
+    records: dict[str, dict[int, str]] | None = None,
+) -> bytes:
+    known = (RECORDS if records is None else records).get(question.name)
     flags = 0x8400 | (question.flags & 0x0100)
     if question.qclass != IN:
         return HEADER.pack(question.id, flags | 4, 1, 0, 0, 0) + question.wire
-    if records is None:
+    if known is None:
         return HEADER.pack(question.id, flags | 3, 1, 0, 0, 0) + question.wire
-    address = records.get(question.type)
+    address = known.get(question.type)
     if address is None:
         return HEADER.pack(question.id, flags, 1, 0, 0, 0) + question.wire
     if tamper:

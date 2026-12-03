@@ -3,6 +3,8 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from probe.dns import DEFAULT_ZONE, DNS_LABEL
+
 TCP_PORTS = (22, 25, 80, 443, 465, 587, 993, 8080)
 UDP_PORTS = (53, 443, 3478, 5000)
 
@@ -31,6 +33,7 @@ class Config:
     tls_port: int
     chaos: Mapping[str, Chaos]
     asn_resolver: str | None = None
+    dns_zone: str = DEFAULT_ZONE
 
     def port(self, logical_port: int) -> int:
         return logical_port + self.offset
@@ -109,6 +112,13 @@ def load_config(env: Mapping[str, str]) -> Config:
     chaos = parse_chaos(env.get("PROBE_CHAOS") or "{}", targets)
     raw_resolver = env.get("PROBE_ASN_RESOLVER")
     resolver = str(ipaddress.ip_address(raw_resolver)) if raw_resolver else None
+    zone = env.get("PROBE_DNS_ZONE", DEFAULT_ZONE).lower().removesuffix(".")
+    if (
+        len(zone) > 225
+        or "." not in zone
+        or not all(DNS_LABEL.fullmatch(label) for label in zone.split("."))
+    ):
+        raise ValueError("PROBE_DNS_ZONE must be a DNS zone name")
     return Config(
         host,
         offset,
@@ -119,4 +129,5 @@ def load_config(env: Mapping[str, str]) -> Config:
         tls_port,
         chaos,
         resolver,
+        zone,
     )

@@ -62,6 +62,22 @@ def scan(target: ProbeTarget) -> dict[str, CheckEntry]:
         "path_mtu",
         "traceroute",
         "asn",
+        "tcp_22",
+        "tcp_25",
+        "tcp_465",
+        "tcp_587",
+        "tcp_80",
+        "tcp_443",
+        "tcp_993",
+        "udp_53",
+        "udp_443",
+        "udp_3478",
+        "udp_5000",
+        "quic",
+        "stun",
+        "dns",
+        "dns_system",
+        "tls_interception",
     }
     return entries
 

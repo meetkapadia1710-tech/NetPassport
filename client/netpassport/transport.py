@@ -1,7 +1,9 @@
 import asyncio
+import hashlib
 import ipaddress
 import re
 import secrets
+import ssl
 from contextlib import suppress
 from dataclasses import dataclass
 from time import perf_counter
@@ -52,6 +54,17 @@ class ProbeTarget:
 
 class ProbeSettings(BaseModel):
     udp_ports: list[Port]
+    tcp_ports: list[Port] = Field(default_factory=list)
+    port_offset: int = Field(default=0, ge=0, le=65534, strict=True)
+    tls_port: Port | None = None
+    dns_port: Port | None = None
+    dns_zone: str | None = None
+    dns_records: dict[str, dict[str, str]] = Field(default_factory=dict)
+
+    def advertised_port(self, logical_port: int, *, udp: bool = False) -> int | None:
+        actual = logical_port + self.port_offset
+        ports = self.udp_ports if udp else self.tcp_ports
+        return actual if actual in ports else None
 
 
 @dataclass(frozen=True)
@@ -180,3 +193,50 @@ async def udp_echo_samples(host: str, port: int, count: int) -> list[float | Non
         return [task.result() for task in tasks]
     finally:
         transport.close()
+
+
+class DatagramReply(asyncio.DatagramProtocol):
+    def __init__(self, answer: asyncio.Future[bytes]) -> None:
+        self.answer = answer
+
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+        if not self.answer.done():
+            self.answer.set_result(data)
+
+    def error_received(self, exc: Exception) -> None:
+        if not self.answer.done():
+            self.answer.set_exception(exc)
+
+
+async def exchange_udp(host: str, port: int, payload: bytes) -> bytes:
+    loop = asyncio.get_running_loop()
+    answer: asyncio.Future[bytes] = loop.create_future()
+    transport, _ = await loop.create_datagram_endpoint(
+        lambda: DatagramReply(answer), remote_addr=(host, port)
+    )
+    try:
+        transport.sendto(payload)
+        return await answer
+    finally:
+        transport.close()
+
+
+async def tls_fingerprint(host: str, port: int) -> str:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    _, writer = await asyncio.open_connection(
+        host, port, ssl=context, server_hostname=host
+    )
+    try:
+        connection = writer.get_extra_info("ssl_object")
+        if not isinstance(connection, ssl.SSLObject):
+            raise ValueError("Missing TLS connection")
+        cert = connection.getpeercert(binary_form=True)
+        if cert is None:
+            raise ValueError("Missing TLS peer certificate")
+        return hashlib.sha256(cert).hexdigest()
+    finally:
+        writer.close()
+        with suppress(ConnectionError):
+            await writer.wait_closed()

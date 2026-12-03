@@ -11,9 +11,11 @@ def test_defaults_and_public_config() -> None:
     assert config.tcp_ports == TCP_PORTS
     assert config.udp_ports == UDP_PORTS
     assert public_config(config) == {
+        "port_offset": 0,
         "tcp_ports": list(TCP_PORTS),
         "udp_ports": list(UDP_PORTS),
         "dns_port": 53,
+        "dns_zone": "netpassport.test",
         "http_port": 8000,
         "tls_port": 8443,
         "tls_fingerprint_sha256": fingerprint(CERT),
@@ -34,8 +36,7 @@ def test_custom_ports_offset_and_chaos() -> None:
             "PROBE_UDP_PORTS": "53, 443",
             "PROBE_HTTP_PORT": "8080",
             "PROBE_CHAOS": (
-                '{"tcp:22":{"mode":"refuse"},'
-                '"udp:443":{"drop_pct":35,"delay_ms":75}}'
+                '{"tcp:22":{"mode":"refuse"},"udp:443":{"drop_pct":35,"delay_ms":75}}'
             ),
         }
     )

@@ -60,3 +60,17 @@ Baseline: the Phase 2 gate passed before the M3 changes.
 The two reachability integration cases passed three consecutive runs before
 the user approved prefix-only ASN resolution. After the ASN changes, all
 four Phase 3 integration cases passed in three consecutive runs.
+
+## Phase 4 · M4/M5 transport and application
+
+Baseline: the Phase 3 gate passed before the M4/M5 changes.
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | Ruff I001 in the scan module. | Grouped the resolver import with the other M5 imports. | Fail at Ruff. |
+| 2 | Strict mypy assigned both Phase 2 and Phase 4 test files the module name `test_checks`. | Renamed the Phase 4 module to `test_transport_checks`. All tests were retained. | Fail at mypy. |
+| 3 | None | Ran the full gate with the new transport/application checks, the rebuilt Compose probe, and Phase 4 smoke script. | Pass. 119 cumulative unit and 41 cumulative integration tests passed, along with the smoke script. |
+
+All six Phase 4 integration cases passed in three consecutive runs. The
+clean suite used the Compose probe as a controlled resolver for the system
+DNS comparison. The chaos container was removed after each run.

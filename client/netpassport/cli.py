@@ -7,6 +7,7 @@ from rich.progress import Progress
 from rich.table import Table
 from rich.text import Text
 
+from netpassport.app_wire import normalize_zone
 from netpassport.models import CheckEntry
 from netpassport.scan import scan_probe
 from netpassport.transport import ProbeTarget
@@ -29,12 +30,21 @@ def scan(
     preview_upload: Annotated[
         bool, typer.Option(help="Show the ASN portion of the upload consent preview.")
     ] = False,
+    dns_zone: Annotated[
+        str | None,
+        typer.Option(help="DNS test zone you own and have configured on the probe."),
+    ] = None,
 ) -> None:
     """Run the network checks and display a report."""
     try:
         target = ProbeTarget.from_host(probe, config_port)
     except ValueError as error:
         raise typer.BadParameter(str(error), param_hint="--probe") from None
+    if dns_zone is not None:
+        try:
+            dns_zone = normalize_zone(dns_zone)
+        except ValueError as error:
+            raise typer.BadParameter(str(error), param_hint="--dns-zone") from None
 
     console = Console()
     with Progress(console=console, transient=True) as progress:
@@ -43,7 +53,7 @@ def scan(
         def on_result(result: CheckEntry) -> None:
             progress.update(task, advance=1, description=f"Finished {result.name}")
 
-        report = asyncio.run(scan_probe(target, on_result))
+        report = asyncio.run(scan_probe(target, on_result, dns_zone=dns_zone))
     table = Table(title="NetPassport scan")
     for label in ("Module", "Check", "Result", "Details"):
         table.add_column(label)

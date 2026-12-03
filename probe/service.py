@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from probe import dns
+from probe.application_wire import quic_negotiation, stun_binding
 from probe.asn import AsnLookup
 from probe.config import Chaos, Config
 from probe.cymru_dns import resolver_for
@@ -32,9 +33,11 @@ def fingerprint(cert: Path) -> str:
 
 def public_config(config: Config) -> dict[str, object]:
     return {
+        "port_offset": config.offset,
         "tcp_ports": [config.port(port) for port in config.tcp_ports],
         "udp_ports": [config.port(port) for port in config.udp_ports],
         "dns_port": config.port(config.dns_port),
+        "dns_zone": config.dns_zone,
         "http_port": config.port(config.http_port),
         "tls_port": config.port(config.tls_port),
         "tls_fingerprint_sha256": fingerprint(CERT),
@@ -42,7 +45,7 @@ def public_config(config: Config) -> dict[str, object]:
             name: {
                 ("A" if kind == dns.A else "AAAA"): ip for kind, ip in records.items()
             }
-            for name, records in dns.RECORDS.items()
+            for name, records in dns.records_for(config.dns_zone).items()
         },
     }
 
@@ -85,9 +88,17 @@ async def echo(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> No
 
 
 class DatagramProbe(asyncio.DatagramProtocol):
-    def __init__(self, echo_chaos: Chaos | None, dns_chaos: Chaos | None) -> None:
+    def __init__(
+        self,
+        echo_chaos: Chaos | None,
+        dns_chaos: Chaos | None,
+        port: int,
+        records: dict[str, dict[int, str]],
+    ) -> None:
         self.echo_chaos = echo_chaos
         self.dns_chaos = dns_chaos
+        self.port = port
+        self.records = records
         self.transport: asyncio.DatagramTransport | None = None
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
@@ -103,11 +114,15 @@ class DatagramProbe(asyncio.DatagramProtocol):
         chaos = self.dns_chaos if question is not None else self.echo_chaos
         if chaos is None or chaos.mode == "blackhole" or chaos.drops(random.random()):
             return
-        payload = (
-            dns.answer(question, tamper=chaos.mode == "dns_tamper")
-            if question
-            else data
-        )
+        payload = data
+        if question is not None:
+            payload = dns.answer(
+                question, tamper=chaos.mode == "dns_tamper", records=self.records
+            )
+        elif self.port == 443:
+            payload = quic_negotiation(data) or data
+        elif self.port == 3478:
+            payload = stun_binding(data, addr[0], addr[1]) or data
         if chaos.delay_ms:
             asyncio.get_running_loop().call_later(
                 chaos.delay_ms / 1000, self.send, payload, addr
@@ -118,6 +133,7 @@ class DatagramProbe(asyncio.DatagramProtocol):
 
 async def run(config: Config) -> None:
     metadata = public_config(config)
+    records = dns.records_for(config.dns_zone)
     asn_lookup = AsnLookup(resolver_for(config.asn_resolver))
 
     async def http(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -158,7 +174,7 @@ async def run(config: Config) -> None:
                 config.behavior(f"udp:{port}") if port in config.udp_ports else None
             )
             dns_chaos = config.behavior("dns") if port == config.dns_port else None
-            protocol = DatagramProbe(echo_chaos, dns_chaos)
+            protocol = DatagramProbe(echo_chaos, dns_chaos, port, records)
             transport, _ = await loop.create_datagram_endpoint(
                 lambda: protocol, local_addr=(config.host, config.port(port))
             )
