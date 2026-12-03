@@ -1,6 +1,8 @@
 import asyncio
 import json
 
+from probe.asn import AsnLookup, client_prefix
+
 BODY_LIMIT = 1_048_576
 
 
@@ -20,6 +22,7 @@ async def serve_http(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
     metadata: dict[str, object],
+    asn_lookup: AsnLookup,
 ) -> None:
     try:
         async with asyncio.timeout(10):
@@ -29,6 +32,20 @@ async def serve_http(
                 raise ValueError("Unsupported HTTP version")
             if (method, path) == (b"GET", b"/v1/probe/config"):
                 await respond(writer, "200 OK", metadata)
+                return
+            if (method, path) == (b"GET", b"/v1/probe/asn"):
+                peer = writer.get_extra_info("peername")
+                prefix = client_prefix(peer[0]) if isinstance(peer, tuple) else None
+                result = await asn_lookup.lookup(prefix)
+                await respond(
+                    writer,
+                    "200 OK",
+                    {
+                        "asn": result.asn if result else "unknown",
+                        "asn_name": result.asn_name if result else None,
+                        "country": result.country if result else None,
+                    },
+                )
                 return
             if (method, path) == (b"GET", b"/v1/probe/captive"):
                 writer.write(

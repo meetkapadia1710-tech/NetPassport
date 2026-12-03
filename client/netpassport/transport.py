@@ -9,7 +9,9 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
-HTTP_PATH = Literal["/v1/probe/config", "/v1/probe/echo", "/v1/probe/captive"]
+HTTP_PATH = Literal[
+    "/v1/probe/config", "/v1/probe/echo", "/v1/probe/captive", "/v1/probe/asn"
+]
 Port = Annotated[int, Field(strict=True, ge=1, le=65535)]
 DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.I | re.ASCII)
 HTTP_HEADER_LIMIT = 8192

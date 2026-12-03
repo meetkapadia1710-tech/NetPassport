@@ -1,0 +1,7 @@
+Routenverfolgung zu 2001:db8::25 über maximal 12 Hops
+
+  1    < 1 ms     1,5 ms    *     2001:db8::1
+  2     *         *         *     Zeitüberschreitung der Anforderung.
+  3    12 ms     14 ms      *     2001:db8::25
+
+Ablaufverfolgung beendet.

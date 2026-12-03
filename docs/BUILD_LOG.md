@@ -46,3 +46,17 @@ Baseline: the Phase 1 gate passed before the client changes.
 
 The clean, delayed, and lossy Phase 2 integration cases passed in three
 consecutive runs. All temporary quality probe containers were removed.
+
+## Phase 3 · M3 network layer
+
+Baseline: the Phase 2 gate passed before the M3 changes.
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | None | Added and tested the M3 path checks and Team Cymru TXT parser. Updated the Phase 2 report inventory assertion to expect the newly requested checks. | Pass. 81 cumulative unit cases, 33 cumulative integration cases, and the M3 smoke check passed. Live ASN resolution is pending the privacy decision. |
+| 2 | None | Let the TCP reachability check try all DNS answers in the requested family. Require a timed echo before marking a traceroute destination reached. | Pass. 81 cumulative unit cases, 33 cumulative integration cases, and the M3 smoke check passed. |
+| 3 | None | Added the approved prefix-only probe lookup, 24-hour memory cache, and ASN consent preview. Tested real DNS wire encoding with a local stub and checked Compose probe logs for a forwarded test IP. | Pass. 91 cumulative unit cases, 35 cumulative integration cases, and the M3 smoke check with preview passed. |
+
+The two reachability integration cases passed three consecutive runs before
+the user approved prefix-only ASN resolution. After the ASN changes, all
+four Phase 3 integration cases passed in three consecutive runs.

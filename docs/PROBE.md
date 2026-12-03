@@ -12,6 +12,9 @@ are also available over TLS. UDP port 53 answers DNS questions for the
 published records and echoes other datagrams. Unknown names return NXDOMAIN.
 The captive-portal check uses `GET /v1/probe/captive`, which returns an empty
 HTTP 204 with the expected probe marker in `X-NetPassport-Probe`.
+`GET /v1/probe/asn` returns the observed network's ASN number, name, and
+registry country. It uses the resolver from `/etc/resolv.conf` or a numeric
+address supplied in `PROBE_ASN_RESOLVER`. See [privacy details](PRIVACY.md).
 
 ## Configuration
 

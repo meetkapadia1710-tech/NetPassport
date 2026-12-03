@@ -5,10 +5,12 @@ import typer
 from rich.console import Console
 from rich.progress import Progress
 from rich.table import Table
+from rich.text import Text
 
 from netpassport.models import CheckEntry
 from netpassport.scan import scan_probe
 from netpassport.transport import ProbeTarget
+from netpassport.upload_preview import ASN_DISCLOSURE, build_asn_upload_payload
 
 app = typer.Typer(help="Measure network capabilities using your own NetPassport probe.")
 
@@ -24,6 +26,9 @@ def scan(
     config_port: Annotated[
         int | None, typer.Option(min=1, max=65535, help="HTTP port for your probe.")
     ] = None,
+    preview_upload: Annotated[
+        bool, typer.Option(help="Show the ASN portion of the upload consent preview.")
+    ] = False,
 ) -> None:
     """Run the network checks and display a report."""
     try:
@@ -55,9 +60,13 @@ def scan(
             result.module,
             result.name,
             f"[{styles[result.status]}]{result.status}[/]",
-            details,
+            Text(details),
         )
     console.print(table)
+    if preview_upload:
+        console.print("ASN upload consent preview")
+        console.print(ASN_DISCLOSURE)
+        console.print_json(data=build_asn_upload_payload(report))
 
 
 def main() -> None:

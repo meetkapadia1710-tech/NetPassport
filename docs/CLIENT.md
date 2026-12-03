@@ -24,6 +24,10 @@ MAC addresses in the scan report.
 | M2 gateway | One ICMP echo to the IPv4 gateway with the lowest metric in the active Windows routing table. |
 | M2 captive portal | Expects an empty HTTP 204 response with `X-NetPassport-Probe: captive-v1`. An unexpected response can indicate a portal. Requests go to the configured probe without following redirects. |
 | M2 Wi-Fi | Reads the band, channel, and signal when Windows reports a connected WLAN interface. Ethernet, disconnected Wi-Fi, and unavailable location permission yield a skipped check. |
+| M3 IPv4 and IPv6 | Tests TCP connectivity to the configured probe's HTTP port for each address family. An unavailable address family yields a skipped check. |
+| M3 path MTU | Uses Windows DF ping over IPv4. When replies and fragmentation messages bracket the limit, the likely MTU is the largest successful ping payload plus 28 bytes for IPv4 and ICMP headers. Timeouts or the Windows payload cap leave a confirmed lower bound. |
+| M3 traceroute | Uses Windows `tracert -d` to the configured probe. The report keeps hop numbers and round-trip times. Unanswered attempts have a null time, and readings such as `<1 ms` are represented by their midpoint. |
+| M3 ASN | Gets ASN number, name, and registry country from the configured probe. Uses `unknown` when the lookup is unavailable. See [privacy details](PRIVACY.md). |
 
 UDP quality warns at 150 ms median latency, 30 ms jitter, or 2% loss. It
 fails at 600 ms median latency, 75 ms jitter, or 10% loss. The report also

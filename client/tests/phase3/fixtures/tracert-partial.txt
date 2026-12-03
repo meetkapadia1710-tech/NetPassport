@@ -1,0 +1,6 @@
+Tracing route to 192.0.2.45 over a maximum of 12 hops
+
+  1    <1 ms    <1 ms     2 ms  192.0.2.1
+  2     *        *        *     Request timed out.
+  3    10 ms     *       15 ms  198.51.100.9
+  4     *        8 ms

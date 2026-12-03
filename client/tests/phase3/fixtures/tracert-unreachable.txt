@@ -1,0 +1,6 @@
+Tracing route to 192.0.2.45 over a maximum of 12 hops
+
+  1     1 ms     1 ms     1 ms  192.0.2.1
+  2  192.0.2.45 reports: Destination host unreachable.
+
+Trace complete.

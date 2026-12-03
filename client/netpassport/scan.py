@@ -8,6 +8,7 @@ from netpassport.checks import (
     UdpQualityCheck,
     WifiCheck,
 )
+from netpassport.m3 import AsnCheck, IPReachabilityCheck, PathMtuCheck, TracerouteCheck
 from netpassport.models import ScanReport, utc_now
 from netpassport.runner import SCAN_BUDGET, OnResult, run_scan
 from netpassport.transport import ProbeTarget, discover
@@ -34,6 +35,12 @@ async def scan_probe(
             GatewayCheck(),
             CaptivePortalCheck(target),
             WifiCheck(),
+            IPReachabilityCheck(target, 4),
+            IPReachabilityCheck(target, 6),
+            PathMtuCheck(target),
+            TracerouteCheck(target),
+            AsnCheck(target),
+            # TODO: NAT type.
         ],
         budget=max(0, SCAN_BUDGET - (loop.time() - started)),
         on_result=on_result,

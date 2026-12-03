@@ -1,3 +1,4 @@
+import ipaddress
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -29,6 +30,7 @@ class Config:
     http_port: int
     tls_port: int
     chaos: Mapping[str, Chaos]
+    asn_resolver: str | None = None
 
     def port(self, logical_port: int) -> int:
         return logical_port + self.offset
@@ -105,6 +107,16 @@ def load_config(env: Mapping[str, str]) -> Config:
     targets.update({f"udp:{port}": "udp" for port in udp_ports})
     targets.update({"dns": "dns", "http": "http", "tls": "tls"})
     chaos = parse_chaos(env.get("PROBE_CHAOS") or "{}", targets)
+    raw_resolver = env.get("PROBE_ASN_RESOLVER")
+    resolver = str(ipaddress.ip_address(raw_resolver)) if raw_resolver else None
     return Config(
-        host, offset, tcp_ports, udp_ports, dns_port, http_port, tls_port, chaos
+        host,
+        offset,
+        tcp_ports,
+        udp_ports,
+        dns_port,
+        http_port,
+        tls_port,
+        chaos,
+        resolver,
     )

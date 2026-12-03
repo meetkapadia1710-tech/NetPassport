@@ -57,6 +57,11 @@ def scan(target: ProbeTarget) -> dict[str, CheckEntry]:
         "gateway_reachability",
         "captive_portal",
         "wifi",
+        "ipv4_reachability",
+        "ipv6_reachability",
+        "path_mtu",
+        "traceroute",
+        "asn",
     }
     return entries
 

@@ -1,0 +1,5 @@
+Pinging 192.0.2.45 with 1450 bytes of data:
+Request timed out.
+
+Ping statistics for 192.0.2.45:
+    Packets: Sent = 1, Received = 0, Lost = 1 (100% loss),

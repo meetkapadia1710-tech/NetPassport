@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from probe import dns
+from probe.asn import AsnLookup
 from probe.config import Chaos, Config
+from probe.cymru_dns import resolver_for
 from probe.http import serve_http
 
 CERT_DIR = Path(__file__).with_name("certs")
@@ -116,9 +118,10 @@ class DatagramProbe(asyncio.DatagramProtocol):
 
 async def run(config: Config) -> None:
     metadata = public_config(config)
+    asn_lookup = AsnLookup(resolver_for(config.asn_resolver))
 
     async def http(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        await serve_http(reader, writer, metadata)
+        await serve_http(reader, writer, metadata, asn_lookup)
 
     async with AsyncExitStack() as stack:
         for port in config.tcp_ports:

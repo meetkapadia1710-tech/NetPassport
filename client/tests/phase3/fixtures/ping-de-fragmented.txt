@@ -1,0 +1,2 @@
+Ping wird ausgeführt für 192.0.2.45 mit 1500 Bytes Daten:
+Paket müsste fragmentiert werden, DF-Flag ist jedoch gesetzt.
