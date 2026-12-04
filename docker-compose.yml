@@ -1,13 +1,16 @@
 name: netpassport
 
+x-backend-environment: &backend-environment
+  NETPASSPORT_DATABASE_URL: postgresql+psycopg://netpassport:${NETPASSPORT_POSTGRES_PASSWORD:-netpassport_local}@postgres:5432/netpassport
+  NETPASSPORT_REDIS_URL: redis://redis:6379/0
+  NETPASSPORT_PROBE_URL: http://probe:18000
+  NETPASSPORT_RATE_SECRET: ${NETPASSPORT_RATE_SECRET:-netpassport-local-development}
+  NETPASSPORT_CORS_ORIGINS: ${NETPASSPORT_CORS_ORIGINS:-}
+
 x-backend: &backend
   image: netpassport-server:local
   pull_policy: never
-  environment:
-    NETPASSPORT_DATABASE_URL: postgresql+psycopg://netpassport:netpassport_local@postgres:5432/netpassport
-    NETPASSPORT_REDIS_URL: redis://redis:6379/0
-    NETPASSPORT_PROBE_URL: http://probe:18000
-    NETPASSPORT_RATE_SECRET: ${NETPASSPORT_RATE_SECRET:-netpassport-local-development}
+  environment: *backend-environment
 
 services:
   postgres:
@@ -15,7 +18,7 @@ services:
     environment:
       POSTGRES_DB: netpassport
       POSTGRES_USER: netpassport
-      POSTGRES_PASSWORD: netpassport_local
+      POSTGRES_PASSWORD: ${NETPASSPORT_POSTGRES_PASSWORD:-netpassport_local}
     ports:
       - "127.0.0.1:15432:5432"
     healthcheck:
@@ -68,7 +71,15 @@ services:
 
   worker:
     <<: *backend
+    environment:
+      <<: *backend-environment
+      NETPASSPORT_WORKER_HEARTBEAT: /tmp/netpassport-worker-heartbeat
     command: ["python", "-m", "netpassport_server.worker"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "netpassport_server.worker_health"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -127,7 +138,7 @@ services:
         - >-
           import os, urllib.request;
           port = 8000 + int(os.environ["PROBE_PORT_OFFSET"]);
-          urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/probe/config", timeout=2).close()
+          urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=2).close()
       interval: 2s
       timeout: 3s
       retries: 15

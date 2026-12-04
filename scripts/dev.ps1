@@ -22,7 +22,7 @@ try {
             exit $LASTEXITCODE
         }
         'Verify' {
-            foreach ($service in @('postgres', 'redis')) {
+            foreach ($service in @('postgres', 'redis', 'probe', 'api', 'worker', 'web')) {
                 $container = docker compose ps --quiet $service
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                 if (-not $container) { throw "Compose service $service is not running." }

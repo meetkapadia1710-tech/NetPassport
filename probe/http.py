@@ -33,6 +33,9 @@ async def serve_http(
             method, path, version = headers.split(b"\r\n", 1)[0].split()
             if version not in {b"HTTP/1.0", b"HTTP/1.1"}:
                 raise ValueError("Unsupported HTTP version")
+            if (method, path) == (b"GET", b"/healthz"):
+                await respond(writer, "200 OK", {"status": "ok"})
+                return
             if (method, path) == (b"GET", b"/v1/probe/config"):
                 await respond(writer, "200 OK", metadata)
                 return

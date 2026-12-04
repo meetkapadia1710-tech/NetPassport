@@ -171,3 +171,18 @@ All five Playwright cases passed in three consecutive runs after the green
 gate. The suite seeded three networks through the Compose API and worker,
 tested the report, network search, crowd summary, Zoom lookup, missing
 report, and phone viewport, then removed its fixture rows.
+
+## Phase 9 · Hardening and documentation
+
+Baseline: the Phase 8 gate passed Ruff, strict mypy, ESLint, strict TypeScript,
+208 Python unit tests, 6 web unit tests, 53 integration tests, and all five
+Playwright cases.
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | None | Added request IDs and JSON logs, explicit CORS origins, API upload limits, worker and probe health checks, an idempotent demo seed, and a fresh-checkout README smoke. | Pass. Ruff, strict mypy, ESLint, strict TypeScript, 216 Python unit cases, 6 web unit cases, 57 integration cases, and the Phase 9 smoke passed. |
+
+All four Phase 9 live integration cases passed in three consecutive runs
+after the green gate. The README smoke ran the documented startup and seed
+commands in a fresh checkout, checked the dashboard and its API proxy, and
+removed the isolated Compose project and its data volumes.

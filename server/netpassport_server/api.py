@@ -1,15 +1,18 @@
+import asyncio
 import http.client
 import json
 import logging
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from time import monotonic
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ValidationError
 from redis.exceptions import RedisError
 from sqlalchemy import text
@@ -17,6 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from netpassport.models import AppId
 from netpassport.upload_schema import MAX_SCAN_BYTES, ScanUpload
+from netpassport_server.events import log_event
 from netpassport_server.queue import ScanQueue, redis_connection
 from netpassport_server.reports import (
     AppNetwork,
@@ -31,7 +35,8 @@ from netpassport_server.reports import (
 from netpassport_server.settings import Settings, database, sessions
 from netpassport_server.store import ScanConflict, create_scan, publish_pending
 
-logger = logging.getLogger(__name__)
+UPLOAD_SECONDS = 10
+HTTP_METHODS = {"GET", "POST", "HEAD", "OPTIONS", "PUT", "PATCH", "DELETE"}
 
 
 class AcceptedScan(BaseModel):
@@ -51,10 +56,14 @@ async def read_upload(request: Request) -> ScanUpload:
         if length > MAX_SCAN_BYTES:
             raise HTTPException(413, "Scan payload exceeds the limit")
     body = bytearray()
-    async for chunk in request.stream():
-        if len(body) + len(chunk) > MAX_SCAN_BYTES:
-            raise HTTPException(413, "Scan payload exceeds the limit")
-        body.extend(chunk)
+    try:
+        async with asyncio.timeout(UPLOAD_SECONDS):
+            async for chunk in request.stream():
+                if len(body) + len(chunk) > MAX_SCAN_BYTES:
+                    raise HTTPException(413, "Scan payload exceeds the limit")
+                body.extend(chunk)
+    except TimeoutError:
+        raise HTTPException(408, "Scan upload timed out") from None
     try:
         return ScanUpload.model_validate_json(body)
     except ValidationError:
@@ -100,6 +109,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             engine.dispose()
 
     app = FastAPI(title="NetPassport", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=config.cors_origins,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+        expose_headers=["X-Request-ID", "Retry-After"],
+    )
+
+    @app.middleware("http")
+    async def request_log(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        request_id = uuid4().hex
+        request.state.request_id = request_id
+        started = monotonic()
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            response.headers["X-Request-ID"] = request_id
+            return response
+        finally:
+            method = request.method if request.method in HTTP_METHODS else "OTHER"
+            route = getattr(request.scope.get("route"), "path", None)
+            log_event(
+                logging.INFO,
+                "http_request",
+                request_id=request_id,
+                method=method,
+                route=route if isinstance(route, str) else "unmatched",
+                status=status,
+                duration_ms=round((monotonic() - started) * 1000),
+            )
 
     def check_rate(peer: str) -> None:
         try:
@@ -113,7 +155,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 headers={"Retry-After": str(config.rate_window_seconds)},
             )
 
-    def accept(upload: ScanUpload) -> AcceptedScan:
+    def accept(upload: ScanUpload, request_id: str) -> AcceptedScan:
         try:
             slug = create_scan(factory, upload)
         except ScanConflict:
@@ -125,7 +167,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             publish_pending(factory, queue, upload.scan_id)
         except (SQLAlchemyError, RedisError):
-            logger.warning("Scan is stored and publication will be retried")
+            log_event(logging.WARNING, "scan_publish_deferred", request_id=request_id)
         return AcceptedScan(slug=slug)
 
     @app.post("/v1/scans", status_code=202, response_model=AcceptedScan)
@@ -133,8 +175,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await run_in_threadpool(
             check_rate, request.client.host if request.client else ""
         )
+        content_type = request.headers.get("content-type")
+        if (
+            content_type
+            and content_type.split(";", 1)[0].strip().lower() != "application/json"
+        ):
+            raise HTTPException(415, "Scan uploads use application/json")
         upload = await read_upload(request)
-        return await run_in_threadpool(accept, upload)
+        return await run_in_threadpool(accept, upload, request.state.request_id)
 
     @app.get("/v1/reports/{slug}")
     def get_report(slug: str) -> Report:
@@ -179,6 +227,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         except (OSError, ValueError, http.client.HTTPException):
             raise HTTPException(503, "Probe configuration unavailable") from None
+
+    @app.get("/livez")
+    def live() -> dict[str, str]:
+        return {"status": "ok"}
 
     @app.get("/healthz")
     def health() -> dict[str, str]:
