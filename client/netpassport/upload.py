@@ -3,11 +3,10 @@ import hashlib
 import hmac
 import http.client
 import json
-import os
 import re
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from time import sleep
 from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
@@ -17,30 +16,23 @@ from pydantic import JsonValue
 
 from netpassport.history import PendingUpload
 from netpassport.models import ScanReport
-from netpassport.transport import ProbeTarget
+from netpassport.transport import ProbeTarget, request
 from netpassport.upload_preview import build_asn_upload_payload
 from netpassport.upload_schema import (
     MAX_SCAN_BYTES,
     METRICS,
-    Asn,
     ScanUpload,
     UploadedCheck,
     valid_hop,
     valid_metric,
 )
-from netpassport.windows import default_gateway, run_command
+from netpassport.windows import run_command
 
 BACKOFF = (0.25, 0.5, 1.0)
 DEFAULT_API = "http://127.0.0.1:8000"
 SLUG = re.compile(r"[A-Za-z0-9_-]{16}")
 MAX_RESPONSE = 16_384
-SALT = re.compile(r"[0-9a-fA-F]{64}")
-
-
-@dataclass(frozen=True)
-class NetworkIdentity:
-    ssid: str | None = field(default=None, repr=False)
-    gateway_mac: str | None = field(default=None, repr=False)
+SHARED_KEY = re.compile(r"[0-9a-f]{64}")
 
 
 def connected_ssid(output: str) -> str | None:
@@ -55,52 +47,54 @@ def connected_ssid(output: str) -> str | None:
     return None
 
 
-async def read_network_identity() -> NetworkIdentity:
-    if sys.platform != "win32":
-        return NetworkIdentity()
-    ssid = None
-    gateway_mac = None
+async def validate_public_label(
+    label: str | None, *, platform: str = sys.platform
+) -> None:
+    if not label or platform != "win32":
+        return
     try:
         async with asyncio.timeout(2):
-            wlan, routes = await asyncio.gather(
-                run_command("netsh.exe", "wlan", "show", "interfaces"),
-                run_command("route.exe", "print", "-4"),
-            )
-            ssid = connected_ssid(wlan.output) if wlan.code == 0 else None
-            gateway = default_gateway(routes.output) if routes.code == 0 else None
-            if gateway is not None:
-                neighbors = await run_command("arp.exe", "-a", gateway)
-                if neighbors.code == 0:
-                    match = re.search(
-                        rf"(?im)^[ \t]*{re.escape(gateway)}[ \t]+"
-                        r"((?:[0-9a-f]{2}[-:]){5}[0-9a-f]{2})\b",
-                        neighbors.output,
-                    )
-                    if match is not None:
-                        gateway_mac = match[1].lower().replace("-", "").replace(":", "")
+            wlan = await run_command("netsh.exe", "wlan", "show", "interfaces")
     except (OSError, TimeoutError):
-        pass
-    return NetworkIdentity(ssid, gateway_mac)
+        return
+    ssid = connected_ssid(wlan.output) if wlan.code == 0 else None
+    if ssid and label.strip().casefold() == ssid.casefold():
+        raise ValueError("Choose a label distinct from the Wi-Fi network name.")
 
 
-def deployment_salt() -> bytes | None:
-    override = os.environ.get("NETPASSPORT_NETWORK_SALT")
-    if override is None:
+async def probe_network_key(target: ProbeTarget) -> str | None:
+    try:
+        async with asyncio.timeout(4):
+            response = await request(target, "/v1/probe/network-key")
+        if response.status == 200:
+            payload = json.loads(response.body)
+            key = payload.get("network_key") if isinstance(payload, dict) else None
+            if isinstance(key, str) and SHARED_KEY.fullmatch(key):
+                return key
+    except (
+        OSError,
+        ValueError,
+        asyncio.IncompleteReadError,
+        asyncio.LimitOverrunError,
+    ):
         return None
-    if SALT.fullmatch(override) is None:
-        raise ValueError(
-            "NETPASSPORT_NETWORK_SALT must contain 64 hexadecimal characters."
-        )
-    return bytes.fromhex(override)
+    return None
 
 
-def network_key(salt: bytes, identity: NetworkIdentity, asn: Asn, scan_id: UUID) -> str:
-    fallback = (
-        str(scan_id) if identity.ssid is None and identity.gateway_mac is None else None
+def network_key(
+    shared_key: str | None, salt: bytes | None, scan_id: UUID, *, private: bool = False
+) -> str:
+    if shared_key is not None and SHARED_KEY.fullmatch(shared_key) is None:
+        raise ValueError("Invalid network key from probe.")
+    if shared_key is not None and not private:
+        return shared_key
+    if salt is None:
+        raise ValueError("An installation salt is required for this network key.")
+    material = (
+        b"netpassport/private/v1\0" + bytes.fromhex(shared_key)
+        if shared_key is not None
+        else b"netpassport/unresolved/v1\0" + scan_id.bytes
     )
-    material = json.dumps(
-        [1, asn, identity.ssid, identity.gateway_mac, fallback]
-    ).encode()
     return hmac.new(salt, material, hashlib.sha256).hexdigest()
 
 
@@ -117,11 +111,14 @@ def sanitized_hops(value: JsonValue) -> JsonValue:
 
 
 def build_upload_payload(
-    report: ScanReport, salt: bytes, identity: NetworkIdentity, label: str | None = None
+    report: ScanReport,
+    shared_key: str | None,
+    salt: bytes | None,
+    label: str | None = None,
+    *,
+    private: bool = False,
 ) -> ScanUpload:
     asn = build_asn_upload_payload(report)["asn"]
-    if label and identity.ssid and label.strip().casefold() == identity.ssid.casefold():
-        raise ValueError("Choose a label distinct from the Wi-Fi network name.")
     checks: list[UploadedCheck] = []
     for entry in report.checks:
         spec = METRICS.get(entry.name)
@@ -144,7 +141,7 @@ def build_upload_payload(
         scan_id=report.scan_id,
         created_at=report.created_at,
         duration_ms=report.duration_ms,
-        network_key=network_key(salt, identity, asn, report.scan_id),
+        network_key=network_key(shared_key, salt, report.scan_id, private=private),
         asn=asn,
         label=label,
         checks=checks,

@@ -140,3 +140,14 @@ with isolated history storage. Both Phase 7 integration cases then passed
 three consecutive runs. Each run stopped and restarted an isolated API,
 verified both reports arrived, and confirmed declining consent sent zero
 requests to the backend.
+
+### Pre-Phase 8 crowd grouping fix
+
+Changed the default to an opaque shared deployment key derived by the
+probe from ASN and a masked IPv4 `/24` or IPv6 `/48`. Removed SSID and
+gateway MAC from key derivation. The installation salt is used for
+`--private-network-key` and scan-specific fallback keys.
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | None | Rebuilt Compose and ran the Phase 7 gate with the prefix, upload privacy, and two-installation grouping tests. | Pass. 208 cumulative unit tests, 53 cumulative integration tests, and the Phase 7 e2e smoke passed. This was the Phase 8 baseline. |

@@ -64,3 +64,9 @@ shows those queued payloads before asking for consent again. Declining leaves
 the earlier entries queued. Use `netpassport history` to see the score,
 upload state, and report link for recent scans. `NETPASSPORT_STATE_DIR`
 overrides the local history directory.
+
+New uploads use a shared network key by default. Installations reaching
+the same probe deployment from the same ASN and masked prefix join the
+same crowd group. Use `--private-network-key` to keep scans grouped within
+your installation. Previously uploaded scans and previously consented queue
+entries keep the keys they already have. [Network key privacy](PRIVACY.md)

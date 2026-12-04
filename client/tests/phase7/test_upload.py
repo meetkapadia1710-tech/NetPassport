@@ -1,3 +1,4 @@
+import asyncio
 import json
 from pathlib import Path
 from uuid import uuid4
@@ -8,15 +9,16 @@ from netpassport.history import HistoryStore, PendingUpload
 from netpassport.models import CheckEntry, ScanReport
 from netpassport.upload import (
     BACKOFF,
-    NetworkIdentity,
     UploadReply,
     api_base,
     build_upload_payload,
     connected_ssid,
     network_key,
     try_upload,
+    validate_public_label,
 )
 from netpassport.upload_schema import ScanUpload
+from netpassport.windows import CommandResult
 
 pytestmark = pytest.mark.unit
 API = "http://127.0.0.1:8000"
@@ -24,6 +26,7 @@ SSID = "Private School Network"
 MAC = "02:33:44:55:66:77"
 IP = "192.168.20.18"
 PUBLIC_IP = "93.184.216.87"
+SHARED = "c" * 64
 
 
 def test_payload_strips_raw_ssid_ip_mac_and_unsanitized_check_errors() -> None:
@@ -67,8 +70,7 @@ def test_payload_strips_raw_ssid_ip_mac_and_unsanitized_check_errors() -> None:
             ),
         ],
     )
-    identity = NetworkIdentity(SSID, MAC)
-    payload = build_upload_payload(report, b"x" * 32, identity, "School")
+    payload = build_upload_payload(report, SHARED, None, "School")
     wire = payload.model_dump_json(exclude_none=True)
     assert ScanUpload.model_validate_json(wire) == payload
     data = json.loads(wire)
@@ -84,6 +86,7 @@ def test_payload_strips_raw_ssid_ip_mac_and_unsanitized_check_errors() -> None:
     assert data["asn"] == 64496
     assert data["label"] == "School"
     assert len(data["network_key"]) == 64
+    assert data["network_key"] == SHARED
     assert all(
         secret not in wire for secret in (SSID, MAC, IP, PUBLIC_IP, "Example ISP")
     )
@@ -94,21 +97,34 @@ def test_payload_strips_raw_ssid_ip_mac_and_unsanitized_check_errors() -> None:
         "asn": {"asn": 64496},
     }
     assert all("error" not in entry for entry in data["checks"])
-    with pytest.raises(ValueError, match="label distinct"):
-        build_upload_payload(report, b"x" * 32, identity, SSID)
 
 
-def test_network_key_stability_and_fallback() -> None:
+def test_network_key_is_shared_by_default_and_private_on_opt_in() -> None:
     ids = uuid4(), uuid4()
-    salt = b"a" * 32
-    identity = NetworkIdentity(SSID, MAC)
-    first = network_key(salt, identity, 64496, ids[0])
-    assert first == network_key(salt, identity, 64496, ids[1])
-    assert first != network_key(b"b" * 32, identity, 64496, ids[0])
-    assert first != network_key(salt, NetworkIdentity("Other", MAC), 64496, ids[0])
-    assert network_key(salt, NetworkIdentity(), "unknown", ids[0]) != network_key(
-        salt, NetworkIdentity(), "unknown", ids[1]
+    first, second = b"a" * 32, b"b" * 32
+    assert (
+        network_key(SHARED, first, ids[0])
+        == network_key(SHARED, second, ids[1])
+        == SHARED
     )
+    private = network_key(SHARED, first, ids[0], private=True)
+    assert private != SHARED
+    assert private == network_key(SHARED, first, ids[1], private=True)
+    assert private != network_key(SHARED, second, ids[0], private=True)
+    assert network_key(None, first, ids[0]) != network_key(None, first, ids[1])
+    assert network_key(None, first, ids[0]) != network_key(None, second, ids[0])
+
+
+def test_public_label_rejects_explicit_wifi_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def mock_netsh(*args: str) -> CommandResult:
+        assert args == ("netsh.exe", "wlan", "show", "interfaces")
+        return CommandResult(0, f"Name : Radio\n State : connected\n SSID : {SSID}\n")
+
+    monkeypatch.setattr("netpassport.upload.run_command", mock_netsh)
+    with pytest.raises(ValueError, match="label distinct"):
+        asyncio.run(validate_public_label(SSID, platform="win32"))
 
 
 def test_windows_ssid_is_read_from_connected_interface_only() -> None:

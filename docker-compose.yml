@@ -81,6 +81,10 @@ services:
     environment:
       PROBE_HOST: 0.0.0.0
       PROBE_PORT_OFFSET: "10000"
+      PROBE_NETWORK_SALT_FILE: /var/lib/netpassport/network-salt
+      NETPASSPORT_NETWORK_SALT: ${NETPASSPORT_NETWORK_SALT:-}
+    volumes:
+      - probe-salt:/var/lib/netpassport
     ports:
       - "127.0.0.1:10022:10022"
       - "127.0.0.1:10025:10025"
@@ -115,6 +119,8 @@ services:
     environment:
       PROBE_HOST: 0.0.0.0
       PROBE_PORT_OFFSET: "20000"
+      PROBE_NETWORK_SALT_FILE: /var/lib/netpassport/network-salt
+      NETPASSPORT_NETWORK_SALT: ${NETPASSPORT_NETWORK_SALT:-}
       PROBE_CHAOS: >-
         {"tcp:22":{"mode":"refuse"},"tcp:25":{"mode":"blackhole"},
         "tcp:80":{"delay_ms":250},"udp:443":{"drop_pct":100},
@@ -136,6 +142,8 @@ services:
     environment:
       PROBE_HOST: 0.0.0.0
       PROBE_PORT_OFFSET: "30000"
+      PROBE_NETWORK_SALT_FILE: /var/lib/netpassport/network-salt
+      NETPASSPORT_NETWORK_SALT: ${NETPASSPORT_NETWORK_SALT:-}
       PROBE_CHAOS: ${PROBE_QUALITY_CHAOS:-}
     ports:
       - "127.0.0.1:38000:38000"
@@ -147,6 +155,8 @@ services:
     environment:
       PROBE_HOST: 0.0.0.0
       PROBE_PORT_OFFSET: "40000"
+      PROBE_NETWORK_SALT_FILE: /var/lib/netpassport/network-salt
+      NETPASSPORT_NETWORK_SALT: ${NETPASSPORT_NETWORK_SALT:-}
       PROBE_CHAOS: ${PROBE_VERDICT_CHAOS:-}
     ports:
       - "127.0.0.1:40022:40022"
@@ -166,3 +176,4 @@ services:
 volumes:
   postgres-data:
   redis-data:
+  probe-salt:

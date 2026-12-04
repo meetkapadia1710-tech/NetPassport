@@ -16,6 +16,7 @@ from probe.asn import AsnLookup
 from probe.config import Chaos, Config
 from probe.cymru_dns import resolver_for
 from probe.http import serve_http
+from probe.network_group import deployment_salt
 
 CERT_DIR = Path(__file__).with_name("certs")
 CERT = CERT_DIR / "probe.pem"
@@ -135,9 +136,10 @@ async def run(config: Config) -> None:
     metadata = public_config(config)
     records = dns.records_for(config.dns_zone)
     asn_lookup = AsnLookup(resolver_for(config.asn_resolver))
+    network_salt = deployment_salt()
 
     async def http(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        await serve_http(reader, writer, metadata, asn_lookup)
+        await serve_http(reader, writer, metadata, asn_lookup, network_salt)
 
     async with AsyncExitStack() as stack:
         for port in config.tcp_ports:

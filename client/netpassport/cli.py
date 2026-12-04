@@ -19,9 +19,9 @@ from netpassport.upload import (
     DEFAULT_API,
     api_base,
     build_upload_payload,
-    deployment_salt,
-    read_network_identity,
+    probe_network_key,
     try_upload,
+    validate_public_label,
 )
 from netpassport.upload_preview import ASN_DISCLOSURE, build_asn_upload_payload
 
@@ -34,12 +34,19 @@ def root() -> None:
 
 
 def upload_scan(
-    report: ScanReport, store: HistoryStore, origin: str, label: str | None, yes: bool
+    report: ScanReport,
+    store: HistoryStore,
+    target: ProbeTarget,
+    origin: str,
+    label: str | None,
+    yes: bool,
+    private: bool,
 ) -> None:
     try:
-        secret = deployment_salt() or store.salt()
-        identity = asyncio.run(read_network_identity())
-        payload = build_upload_payload(report, secret, identity, label)
+        asyncio.run(validate_public_label(label))
+        shared_key = asyncio.run(probe_network_key(target))
+        salt = store.salt() if private or shared_key is None else None
+        payload = build_upload_payload(report, shared_key, salt, label, private=private)
     except ValidationError:
         raise typer.BadParameter(
             "The scan or label could not be prepared for upload."
@@ -52,6 +59,8 @@ def upload_scan(
     queue = [*store.pending(origin), current]
     typer.echo("Upload consent preview")
     typer.echo(ASN_DISCLOSURE)
+    if shared_key is None:
+        typer.echo("The probe did not supply a shared key. This scan uses its own key.")
     for job in queue:
         typer.echo(f"POST {job.api_url}/v1/scans")
         typer.echo(job.payload)
@@ -100,6 +109,12 @@ def scan(
     label: Annotated[
         str | None, typer.Option(help="Optional public network label.")
     ] = None,
+    private_network_key: Annotated[
+        bool,
+        typer.Option(
+            help="Use an installation-specific key instead of joining a crowd group."
+        ),
+    ] = False,
 ) -> None:
     """Run the network checks and display a report."""
     try:
@@ -159,7 +174,7 @@ def scan(
         store = HistoryStore(state_path())
         store.record(report)
         if origin is not None:
-            upload_scan(report, store, origin, label, yes)
+            upload_scan(report, store, target, origin, label, yes, private_network_key)
     except (OSError, sqlite3.Error):
         typer.echo("Local scan history could not be saved.", err=True)
         raise typer.Exit(1) from None

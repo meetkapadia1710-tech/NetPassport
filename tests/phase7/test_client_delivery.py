@@ -10,7 +10,7 @@ import pytest
 
 from netpassport.history import HistoryStore, PendingUpload
 from netpassport.models import CheckEntry, ScanReport
-from netpassport.upload import NetworkIdentity, build_upload_payload
+from netpassport.upload import build_upload_payload
 from tests.phase6.test_backend_integration import Backend, wait_for
 from tests.phase6.test_backend_integration import backend as backend
 from tests.phase6.test_backend_integration import (
@@ -114,9 +114,9 @@ def test_consent_declined_sends_neither_current_nor_queued_scan(
         duration_ms=0, checks=[CheckEntry(name="tcp_22", module="M4", status="ok")]
     )
     store = HistoryStore(tmp_path / "history.sqlite3")
-    stored_payload = build_upload_payload(
-        report, store.salt(), NetworkIdentity()
-    ).model_dump_json(exclude_none=True)
+    stored_payload = build_upload_payload(report, None, store.salt()).model_dump_json(
+        exclude_none=True
+    )
     job = PendingUpload(report.scan_id, base, stored_payload)
     store.record(report)
     store.enqueue(job)
@@ -145,6 +145,43 @@ def test_consent_declined_sends_neither_current_nor_queued_scan(
     )
     assert store.pending(base) == [job]
     assert {item.status for item in store.recent(10)} == {"queued", "declined"}
+
+
+@pytest.mark.integration
+def test_two_installs_share_a_group_and_private_keys_stay_separate(
+    backend: Backend, tmp_path: Path
+) -> None:
+    base = origin(backend)
+    scan = ("scan", "--probe", "127.0.0.1", "--upload", "--api", base, "--yes")
+    first, second = tmp_path / "first", tmp_path / "second"
+    with backend.worker():
+        outputs = [
+            cli(first, *scan),
+            cli(second, *scan),
+            cli(first, *scan, "--private-network-key"),
+            cli(second, *scan, "--private-network-key"),
+        ]
+        keys = [json.loads(previews(output)[0])["network_key"] for output in outputs]
+        reports = [
+            wait_for(
+                lambda: backend.ready(links(output)[0].rsplit("/", 1)[1]),
+                "grouped report",
+            )
+            for output in outputs
+        ]
+    assert keys[0] == keys[1]
+    assert len({keys[0], keys[2], keys[3]}) == 3
+    assert reports[0]["network"]["id"] == reports[1]["network"]["id"]
+    assert (
+        len(
+            {
+                reports[0]["network"]["id"],
+                reports[2]["network"]["id"],
+                reports[3]["network"]["id"],
+            }
+        )
+        == 3
+    )
 
 
 @pytest.fixture

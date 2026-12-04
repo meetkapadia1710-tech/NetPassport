@@ -48,14 +48,16 @@ def parse_asn_txt(text: str, expected: int) -> AsnInfo | None:
     return None
 
 
-def client_prefix(host: str) -> Prefix | None:
+def client_prefix(host: str, *, public_only: bool = True) -> Prefix | None:
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
         return None
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         address = address.ipv4_mapped
-    if not address.is_global or address.is_multicast or address.is_reserved:
+    if address.is_unspecified or address.is_multicast:
+        return None
+    if public_only and (not address.is_global or address.is_reserved):
         return None
     bits = 24 if address.version == 4 else 48
     return ipaddress.ip_network((address, bits), strict=False)

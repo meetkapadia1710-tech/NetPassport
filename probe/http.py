@@ -2,6 +2,7 @@ import asyncio
 import json
 
 from probe.asn import AsnLookup, client_prefix
+from probe.network_group import crowd_key
 
 BODY_LIMIT = 1_048_576
 
@@ -12,6 +13,7 @@ async def respond(
     body = json.dumps(payload).encode("utf-8")
     headers = (
         f"HTTP/1.1 {status}\r\nContent-Type: application/json\r\n"
+        "Cache-Control: no-store\r\n"
         f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
     )
     writer.write(headers.encode("ascii") + body)
@@ -23,6 +25,7 @@ async def serve_http(
     writer: asyncio.StreamWriter,
     metadata: dict[str, object],
     asn_lookup: AsnLookup,
+    network_salt: bytes,
 ) -> None:
     try:
         async with asyncio.timeout(10):
@@ -46,6 +49,26 @@ async def serve_http(
                         "country": result.country if result else None,
                     },
                 )
+                return
+            if (method, path) == (b"GET", b"/v1/probe/network-key"):
+                peer = writer.get_extra_info("peername")
+                prefix = (
+                    client_prefix(peer[0], public_only=False)
+                    if isinstance(peer, tuple)
+                    else None
+                )
+                public = (
+                    client_prefix(str(prefix.network_address))
+                    if prefix is not None
+                    else None
+                )
+                result = await asn_lookup.lookup(public)
+                key = (
+                    crowd_key(network_salt, prefix, result.asn if result else None)
+                    if prefix
+                    else None
+                )
+                await respond(writer, "200 OK", {"network_key": key})
                 return
             if (method, path) == (b"GET", b"/v1/probe/captive"):
                 writer.write(
