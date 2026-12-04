@@ -113,6 +113,7 @@ def process_scan(factory: sessionmaker[Session], scan_id: UUID) -> None:
                     value=check.value,
                 )
             )
+        stats_rows = []
         for verdict in assessment.verdicts:
             session.add(
                 VerdictRow(
@@ -123,23 +124,27 @@ def process_scan(factory: sessionmaker[Session], scan_id: UUID) -> None:
                     reason=verdict.reason,
                 )
             )
-            counts = {
-                "ok_count": int(verdict.status == "ok"),
-                "risky_count": int(verdict.status == "risky"),
-                "blocked_count": int(verdict.status == "blocked"),
-            }
-            stats = insert(NetworkStat).values(
-                network_id=scan.network_id, app=verdict.app, **counts
+            stats_rows.append(
+                {
+                    "network_id": scan.network_id,
+                    "app": verdict.app,
+                    "ok_count": int(verdict.status == "ok"),
+                    "risky_count": int(verdict.status == "risky"),
+                    "blocked_count": int(verdict.status == "blocked"),
+                }
             )
-            session.execute(
-                stats.on_conflict_do_update(
-                    index_elements=[NetworkStat.network_id, NetworkStat.app],
-                    set_={
-                        key: getattr(NetworkStat, key) + count
-                        for key, count in counts.items()
-                    },
-                )
+        stats = insert(NetworkStat).values(stats_rows)
+        session.execute(
+            stats.on_conflict_do_update(
+                index_elements=[NetworkStat.network_id, NetworkStat.app],
+                set_={
+                    "ok_count": NetworkStat.ok_count + stats.excluded.ok_count,
+                    "risky_count": NetworkStat.risky_count + stats.excluded.risky_count,
+                    "blocked_count": NetworkStat.blocked_count
+                    + stats.excluded.blocked_count,
+                },
             )
+        )
         scan.score = assessment.score
         scan.processed_at = utc_now()
 

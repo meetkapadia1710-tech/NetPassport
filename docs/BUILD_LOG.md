@@ -186,3 +186,39 @@ All four Phase 9 live integration cases passed in three consecutive runs
 after the green gate. The README smoke ran the documented startup and seed
 commands in a fresh checkout, checked the dashboard and its API proxy, and
 removed the isolated Compose project and its data volumes.
+
+## Phase 10 · Final regression
+
+The first Phase 9 baseline stopped during integration setup for the rate-limit
+and 50-parallel-upload tests. The Windows Uvicorn subprocess never reported
+startup and the readiness request timed out. Replaced the fixture's separate
+test API process and temporary port selection with a real Uvicorn listener on
+a socket bound by the test harness. The API restart and worker kill cases
+still use real HTTP, Postgres, and Redis, and the worker stays in its own
+process.
+
+The second Phase 9 baseline passed all backend readiness tests. It stopped
+on a `warn` from the clean-probe verdict integration scan. Added the check
+result to the failure message to capture the measured values while keeping
+the exact `ok` assertion.
+
+All 12 diagnostic scans received 50 of 50 packets, and the warning did not
+recur. The third Phase 9 baseline passed all 57 integration cases and the
+fresh-checkout smoke. The full regressions reset the isolated Compose project
+with `down -v` before each run. The regular project's volumes were retained.
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | The worker-recovery test timed out waiting for a reclaimed scan after restart. On Windows the subprocess handle belonged to the virtual environment redirector, with the real Python worker beneath it. | Launch the interpreter directly with the virtual environment context, as CPython's Windows multiprocessing module does. Report worker output and exit status on readiness failures. | Fail. 56 of 57 integration cases passed. |
+| 2 | None | Verified the worker recovery and offline API restart cases directly, then reran `-All` from empty regression volumes. | Pass. First consecutive green run, 357.15 seconds. |
+| 3 | None | Removed the regression volumes, verified the empty state, and reran `-All`. | Pass. Second consecutive green run, 302.60 seconds. |
+| 4 | The concurrent upload test accepted all 50 requests, then the worker exceeded the 30-second processing deadline. | Batch the five per-app statistics upserts into one statement per scan and capture Postgres row counts and Redis stream state on timeout. Keep the deadline and exactly-once assertions. | Fail. 56 of 57 integration cases passed. Consecutive count reset. |
+| 5 | The run ended during integration before the gate emitted an exit status. The next session found Docker Desktop stopped. | Confirmed the 50-upload fix passed in the completed Phase 6 integration file. Restarted Docker and retained the interrupted run separately. | Interrupted. Counts toward the attempt limit and does not count as a pass. |
+| 6 | None | Cleaned up the interrupted project and ran `-All` from empty volumes after restarting Docker. | Pass. First consecutive green run, 271.65 seconds. |
+| 7 | None | Removed the regression volumes, verified the empty state, and reran `-All`. | Pass. Second consecutive green run, 215.46 seconds. |
+| 8 | None | Removed the regression volumes, verified the empty state, and reran `-All`. | Pass. Third consecutive green run, 196.05 seconds. |
+
+Each of the final three runs passed 216 Python unit cases, 6 web unit
+cases, 57 integration cases, 10 end-to-end cases, and the fresh-checkout
+smoke. The verdict module reached 100.00% executable-line coverage on
+each run. See [TEST_REPORT.md](TEST_REPORT.md).

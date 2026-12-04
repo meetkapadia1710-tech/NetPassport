@@ -21,9 +21,12 @@ from alembic import command
 from alembic.config import Config
 from psycopg import sql
 from sqlalchemy import Engine, func, inspect, select, text
+from uvicorn import Config as UvicornConfig
+from uvicorn import Server
 
 from netpassport.models import utc_now
 from netpassport.upload_schema import ScanUpload
+from netpassport_server.api import create_app
 from netpassport_server.queue import ScanQueue, redis_connection
 from netpassport_server.settings import Settings, database, sessions
 from netpassport_server.store import create_scan
@@ -55,10 +58,16 @@ def migration_config(url: str) -> Config:
     return config
 
 
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+def bind_listener(port: int) -> socket.socket:
+    listener = socket.socket()
+    try:
+        if sys.platform != "win32":
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", port))
+    except OSError:
+        listener.close()
+        raise
+    return listener
 
 
 def wait_for[T](
@@ -78,9 +87,15 @@ def wait_for[T](
 def launch(
     args: list[str], env: dict[str, str]
 ) -> Iterator[tuple[subprocess.Popen[bytes], Any]]:
+    executable = sys.executable
+    if sys.platform == "win32" and sys.prefix != sys.base_prefix:
+        # Match CPython's Windows multiprocessing launcher so kill() targets
+        # the interpreter running the worker and keeps the venv imports.
+        executable = str(getattr(sys, "_base_executable", sys.executable))
+        env = {**env, "__PYVENV_LAUNCHER__": sys.executable}
     with TemporaryFile() as log:
         process = subprocess.Popen(
-            [sys.executable, *args],
+            [executable, "-u", *args],
             cwd=ROOT,
             env=env,
             stdout=log,
@@ -128,6 +143,7 @@ class Backend:
     env: dict[str, str]
     engine: Engine
     queue: ScanQueue
+    listener: socket.socket
 
     def request(
         self, path: str, body: dict[str, Any] | None = None, *, timeout: float = 15
@@ -171,44 +187,49 @@ class Backend:
 
     @contextmanager
     def worker(self) -> Iterator[subprocess.Popen[bytes]]:
-        with launch(["-m", "netpassport_server.worker"], self.env) as (process, _):
-            yield process
-
-    @contextmanager
-    def api(self) -> Iterator[None]:
-        args = [
-            "-m",
-            "uvicorn",
-            "netpassport_server.api:app",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(self.port),
-            "--no-access-log",
-            "--no-proxy-headers",
-        ]
-        with launch(args, self.env) as (process, log):
-            last_health = "No response"
-
-            def health() -> bool | None:
-                nonlocal last_health
-                if process.poll() is not None:
-                    pytest.fail(f"The test API exited with code {process.returncode}")
-                try:
-                    status, _ = self.request("/healthz", timeout=1)
-                except (OSError, http.client.HTTPException) as error:
-                    last_health = repr(error)
-                    return None
-                last_health = f"HTTP {status}"
-                return True if status == 200 else None
-
+        with launch(["-m", "netpassport_server.worker"], self.env) as (process, log):
             try:
-                wait_for(health, "the test API")
+                yield process
             except pytest.fail.Exception as error:
                 log.seek(0)
                 output = log.read().decode(errors="replace")
-                pytest.fail(f"{error}. Last health check: {last_health}\n{output}")
-            yield
+                pytest.fail(f"{error}. Worker exit code: {process.poll()}\n{output}")
+
+    @contextmanager
+    def api(self) -> Iterator[None]:
+        # Hand the bound socket to Uvicorn without a free-port handoff or a
+        # Windows Python subprocess startup before the listener can accept.
+        if self.listener.fileno() == -1:
+            self.listener = bind_listener(self.port)
+        server = Server(
+            UvicornConfig(
+                create_app(Settings.load(self.env)),
+                access_log=False,
+                proxy_headers=False,
+                log_config=None,
+                lifespan="on",
+                timeout_graceful_shutdown=5,
+            )
+        )
+        with self.listener, ThreadPoolExecutor(max_workers=1) as executor:
+            running = executor.submit(server.run, sockets=[self.listener])
+
+            def health() -> bool | None:
+                if running.done():
+                    running.result()
+                    pytest.fail("The test API stopped before reporting readiness")
+                if not server.started:
+                    return None
+                status, response = self.request("/healthz", timeout=5)
+                assert status == 200, response
+                return True
+
+            try:
+                wait_for(health, "the test API")
+                yield
+            finally:
+                server.should_exit = True
+                running.result(timeout=10)
 
 
 @pytest.fixture
@@ -237,15 +258,17 @@ def backend_environment(rate_limit: int) -> Iterator[Backend]:
         }
         settings = Settings.load(env)
         redis = redis_connection(settings.redis_url)
-        host = Backend(free_port(), env, engine, ScanQueue(redis, settings))
-        try:
-            yield host
-        finally:
-            keys = list(redis.scan_iter(match=f"{prefix}:*"))
-            if keys:
-                redis.delete(*keys)
-            redis.close()
-            engine.dispose()
+        with bind_listener(0) as listener:
+            port = int(listener.getsockname()[1])
+            host = Backend(port, env, engine, ScanQueue(redis, settings), listener)
+            try:
+                yield host
+            finally:
+                keys = list(redis.scan_iter(match=f"{prefix}:*"))
+                if keys:
+                    redis.delete(*keys)
+                redis.close()
+                engine.dispose()
 
 
 @pytest.fixture
@@ -447,7 +470,17 @@ def test_50_parallel_submissions_are_processed_exactly_once(backend: Backend) ->
         with ThreadPoolExecutor(max_workers=50) as pool:
             slugs = list(pool.map(submit, range(50)))
         assert len(set(slugs)) == 50
-        wait_for(all_processed, "all 50 reports", seconds=30)
+        try:
+            wait_for(all_processed, "all 50 reports", seconds=30)
+        except pytest.fail.Exception as error:
+            stream = backend.queue.stream
+            redis = backend.queue.redis
+            groups = redis.xinfo_groups(stream) if redis.exists(stream) else []
+            pytest.fail(
+                f"{error}. Rows: {backend.counts()}. "
+                f"Stream length: {redis.xlen(stream)}. Consumer groups: {groups}. "
+                f"Dead letters: {redis.xlen(backend.queue.dead_letter)}."
+            )
     assert backend.counts() == {
         "scans": 50,
         "checks": 250,

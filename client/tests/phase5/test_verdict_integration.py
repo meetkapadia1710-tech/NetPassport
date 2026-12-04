@@ -23,7 +23,7 @@ def test_scan_report_carries_assessment_from_clean_compose_probe() -> None:
         "dns",
         "tls_interception",
     ):
-        assert checks[name].status == "ok"
+        assert checks[name].status == "ok", checks[name]
     assert 94 <= report.assessment.score <= 100
     verdicts = {item.app: item for item in report.assessment.verdicts}
     expected: dict[AppId, VerdictStatus] = {
