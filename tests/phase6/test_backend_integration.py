@@ -85,7 +85,7 @@ def wait_for[T](
 
 @contextmanager
 def launch(
-    args: list[str], env: dict[str, str]
+    args: list[str], env: dict[str, str], *, stdin: int | None = None
 ) -> Iterator[tuple[subprocess.Popen[bytes], Any]]:
     executable = sys.executable
     if sys.platform == "win32" and sys.prefix != sys.base_prefix:
@@ -98,6 +98,7 @@ def launch(
             [executable, "-u", *args],
             cwd=ROOT,
             env=env,
+            stdin=stdin,
             stdout=log,
             stderr=subprocess.STDOUT,
         )

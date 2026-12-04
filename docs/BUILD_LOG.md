@@ -231,3 +231,52 @@ depth-one source clone. The verifier now initializes an empty repository
 and fetches the snapshot commit directly. The Phase 9 smoke passed from
 the depth-one source, including Compose startup, seeding, and teardown.
 The full local `-All` gate then passed on the first run.
+
+### Clean-probe verdict and backend coverage follow-up
+
+Ran 100 consecutive scans before and another 100 after the fixes against
+the same local Compose probe. The local JSONL logs contain the complete
+report from every scan, including all warnings, failures, and skips.
+
+| Result | Before | After |
+| --- | ---: | ---: |
+| Scans with any warning or failure | 100/100 | 0/100 |
+| UDP quality warnings | 1/100 | 0/100 |
+| Windows path MTU warnings | 100/100 | 0/100 |
+
+Scan 48 reported 46 of 50 UDP replies, 8% loss, 11.6 ms median latency,
+and 13.0 ms jitter. Loss alone triggered the warning. The original pacing
+armed a timer per packet, allowing timers that expired during a scheduling
+stall to dispatch back-to-back. The sampler now paces sends from the
+previous send and keeps concurrent response deadlines. The loss threshold
+and clean verdict assertion are unchanged. The original historical scan
+did not capture packet timings, so its exact transport cause is unconfirmed.
+
+The Windows MTU warning came from a successful DF reply at the ping
+utility's 65,500-byte ceiling. The client now reports a healthy measured
+lower bound and leaves the exact MTU unspecified. The environment still
+skips Wi-Fi, IPv6, ASN, and system DNS when their prerequisites are absent.
+
+Coverage.py 7.17.1 ran the API and worker unit and integration suites with
+branch tracking and subprocess startup via `COVERAGE_PROCESS_START` and
+`coverage.process_startup()`. Combined the parent and child data. The first
+instrumented run timed out in three worker-backed cases and was discarded.
+The completed run passed all 55 selected cases. It includes every backend
+production module and both migration files, with zero excluded lines.
+
+| Component | Lines | Branches | Combined line and branch coverage |
+| --- | ---: | ---: | ---: |
+| Server, including shared queue, store, and migrations | 522/577 | 69/100 | 87.30% |
+| Worker entry point and health module | 81/92 | 17/24 | 84.48% |
+| Backend total | 603/669 | 86/124 | 86.89% |
+
+No module was below 70% combined coverage in the completed run. The
+incomplete first run flagged queue, store, and worker. Added tests for
+database retry exhaustion, Redis reconnection and unexpected errors,
+idempotent dead-letter delivery, per-client expiring rate buckets, and
+graceful shutdown after a worker subprocess processes a real job. A worker
+deliberately killed by the recovery test cannot flush its own coverage data.
+
+Branch-only coverage below 70% remains in the migration environment (50%),
+the Redis queue (30%), the scan store (67.86%), and worker health (50%).
+The full `scripts/gate.ps1 -All` passed on the first follow-up run.

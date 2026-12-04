@@ -176,14 +176,10 @@ async def udp_echo_samples(host: str, port: int, count: int) -> list[float | Non
     )
     prefix = b"NP\x80\0" + secrets.token_bytes(8)
 
-    async def measure(index: int) -> float | None:
-        await asyncio.sleep(index * 0.02)
-        payload = prefix + index.to_bytes(2)
-        future: asyncio.Future[float] = loop.create_future()
-        protocol.pending[payload] = future
+    async def measure(
+        payload: bytes, future: asyncio.Future[float], started: float
+    ) -> float | None:
         try:
-            started = perf_counter()
-            transport.sendto(payload)
             received = await asyncio.wait_for(future, 0.75)
             return (received - started) * 1000
         except TimeoutError:
@@ -193,7 +189,17 @@ async def udp_echo_samples(host: str, port: int, count: int) -> list[float | Non
 
     try:
         async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(measure(index)) for index in range(count)]
+            tasks = []
+            for index in range(count):
+                if index:
+                    # Relative pacing avoids replaying overdue timers in a burst.
+                    await asyncio.sleep(0.02)
+                payload = prefix + index.to_bytes(2)
+                future: asyncio.Future[float] = loop.create_future()
+                protocol.pending[payload] = future
+                started = perf_counter()
+                transport.sendto(payload)
+                tasks.append(group.create_task(measure(payload, future, started)))
         return [task.result() for task in tasks]
     finally:
         transport.close()

@@ -92,6 +92,19 @@ def test_mtu_check_uses_df_ping_and_adds_header_bytes() -> None:
     assert result.value == {"max_payload_bytes": 1400, "likely_mtu_bytes": 1428}
 
 
+def test_mtu_check_accepts_windows_payload_cap_as_a_lower_bound() -> None:
+    async def command(*args: str) -> CommandResult:
+        assert int(args[8]) <= MAX_DF_PAYLOAD
+        return CommandResult(0, fixture("ping-ok", PHASE2_FIXTURES))
+
+    result = asyncio.run(PathMtuCheck(TARGET, command=command, platform="win32").run())
+    assert result.status == "ok"
+    assert result.value == {
+        "confirmed_payload_bytes": MAX_DF_PAYLOAD,
+        "ping_state": "reply",
+    }
+
+
 def test_trace_partial_hops() -> None:
     trace = parse_trace(fixture("tracert-partial"), "192.0.2.45")
     assert trace.reached is False

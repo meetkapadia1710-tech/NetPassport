@@ -163,8 +163,16 @@ class PathMtuCheck(Check):
                 },
             )
         if mtu.state == PingState.REPLY:
-            error = "Windows ping reached its payload limit."
-        elif mtu.state == PingState.FRAGMENTED:
+            # The probe accepted the largest sample Windows can send. The
+            # measurement is a confirmed lower bound on a healthy path.
+            return CheckResult(
+                status="ok",
+                value={
+                    "confirmed_payload_bytes": payload,
+                    "ping_state": mtu.state.value,
+                },
+            )
+        if mtu.state == PingState.FRAGMENTED:
             error = "Even the baseline payload triggered a fragmentation response."
         else:
             error = "Path MTU could not be confirmed from the ping responses."
