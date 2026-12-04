@@ -26,8 +26,10 @@ try {
         -c user.email=smoke@netpassport.test -c commit.gpgsign=false `
         commit-tree $tree -m 'README verification snapshot'
     $env:GIT_INDEX_FILE = $environment['GIT_INDEX_FILE']
-    Invoke-Git clone --quiet --shared --no-checkout -- $repo $checkout
-    Invoke-Git -C $checkout checkout --quiet --detach $snapshot
+    # Transfer the synthetic snapshot and its tree even when CI's source is shallow.
+    Invoke-Git init --quiet $checkout
+    Invoke-Git -C $checkout fetch --quiet --no-tags --depth=1 -- $repo $snapshot
+    Invoke-Git -C $checkout checkout --quiet --detach FETCH_HEAD
 
     $markdown = Get-Content -LiteralPath (Join-Path $checkout 'README.md') -Raw
     $quickstart = [regex]::Match($markdown, '(?ms)^<!-- verify-quickstart -->\r?\n```powershell\r?\n(.+?)^```')

@@ -222,3 +222,12 @@ Each of the final three runs passed 216 Python unit cases, 6 web unit
 cases, 57 integration cases, 10 end-to-end cases, and the fresh-checkout
 smoke. The verdict module reached 100.00% executable-line coverage on
 each run. See [TEST_REPORT.md](TEST_REPORT.md).
+
+### GitHub Actions shallow checkout correction
+
+The Phase 9 README smoke failed in GitHub Actions when the fresh checkout
+could not read the synthetic snapshot tree. Reproduced exit 128 with a
+depth-one source clone. The verifier now initializes an empty repository
+and fetches the snapshot commit directly. The Phase 9 smoke passed from
+the depth-one source, including Compose startup, seeding, and teardown.
+The full local `-All` gate then passed on the first run.
