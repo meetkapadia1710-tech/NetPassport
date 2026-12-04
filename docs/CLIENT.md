@@ -70,3 +70,7 @@ the same probe deployment from the same ASN and masked prefix join the
 same crowd group. Use `--private-network-key` to keep scans grouped within
 your installation. Previously uploaded scans and previously consented queue
 entries keep the keys they already have. [Network key privacy](PRIVACY.md)
+
+With Compose running, open the dashboard at `http://127.0.0.1:5173`.
+For a visual report, use `/reports/<slug>` on that address with the slug
+from the CLI's report link. Network search and the app lookup use shared scans.

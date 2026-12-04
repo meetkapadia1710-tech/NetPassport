@@ -50,12 +50,19 @@ try {
         @{ Name = 'Ruff'; Command = $python; Arguments = @('-m', 'ruff', 'check', '.') }
         @{ Name = 'mypy (strict)'; Command = $python; Arguments = @('-m', 'mypy', '.') }
         @{ Name = 'Unit tests'; Command = $python; Arguments = @('-m', 'pytest', '-m', 'unit') + $testPaths }
-        @{
-            Name = 'Integration tests'
-            Command = $python
-            Arguments = @('-m', 'pytest', '-m', 'integration') + $testPaths
-        }
     )
+    if ($Phase -ge 8) {
+        $steps += @(
+            @{ Name = 'Web lint'; Command = 'npm'; Arguments = @('--prefix', 'web', 'run', 'lint') }
+            @{ Name = 'Web typecheck'; Command = 'npm'; Arguments = @('--prefix', 'web', 'run', 'typecheck') }
+            @{ Name = 'Web unit tests'; Command = 'npm'; Arguments = @('--prefix', 'web', 'test') }
+        )
+    }
+    $steps += @{
+        Name = 'Integration tests'
+        Command = $python
+        Arguments = @('-m', 'pytest', '-m', 'integration') + $testPaths
+    }
     $smokePhases = @($Phase)
     if ($All) { $smokePhases = 0..$Phase }
     foreach ($number in $smokePhases) {

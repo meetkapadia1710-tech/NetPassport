@@ -75,6 +75,25 @@ services:
       redis:
         condition: service_healthy
 
+  web:
+    build: ./web
+    environment:
+      NETPASSPORT_API_ORIGIN: http://api:8000
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:5173/').then(response => { if (!response.ok) process.exit(1) }).catch(() => process.exit(1))"
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
   probe: &probe
     build: ./probe
     image: netpassport-probe:local

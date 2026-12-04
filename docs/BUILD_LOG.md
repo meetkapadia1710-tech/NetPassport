@@ -151,3 +151,23 @@ gateway MAC from key derivation. The installation salt is used for
 | Iteration | Failure | Change | Result |
 | --- | --- | --- | --- |
 | 1 | None | Rebuilt Compose and ran the Phase 7 gate with the prefix, upload privacy, and two-installation grouping tests. | Pass. 208 cumulative unit tests, 53 cumulative integration tests, and the Phase 7 e2e smoke passed. This was the Phase 8 baseline. |
+
+The live two-installation grouping test passed on two further runs, confirming
+the shared default and distinct private keys three times.
+
+## Phase 8 · React dashboard
+
+Baseline: the Phase 7 gate passed after the shared network-key correction.
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| Compose preflight | The web container exited before the gate because the unprivileged Node user could not write Vite's temporary config bundle. | Assigned the Vite temporary directory to the runtime user. | Rebuilt the container to verify startup. |
+| 1 | Two Playwright cases could not match exact verdict labels because the rendered text included the decorative badge symbol. Browser snapshots confirmed the expected verdicts. | Put the status label in a separate span and kept both exact-text assertions. | Fail at Phase 8 smoke. All 208 Python unit, 6 web unit, and 53 integration tests passed. |
+| 2 | Three Vitest verdict cases still asserted the old markup, where the label immediately followed the icon as a bare text node. | Updated the unit assertions to require the status class, an ARIA-hidden icon, and the exact label inside its own span. | Fail at web unit tests. The revised Playwright scenarios passed in a separate run before this gate. |
+| 3 | The Phase 7 consent integration case timed out in setup while waiting for its API. The fixture discarded startup logs and each health request could use almost the entire readiness budget. | Bound each readiness request to one second within the original startup budget and report the last health result and child process output on failure. Kept the real API and consent assertions. | Fail at integration setup. All 208 Python unit and 6 web unit cases passed, as did 52 of 53 integration cases. |
+| 4 | None | Reran the full Phase 8 gate with the verdict markup and the bounded API readiness checks. | Pass. Ruff, strict mypy, ESLint, strict TypeScript, 208 Python unit, 6 web unit, 53 integration, and 5 Playwright cases passed. |
+
+All five Playwright cases passed in three consecutive runs after the green
+gate. The suite seeded three networks through the Compose API and worker,
+tested the report, network search, crowd summary, Zoom lookup, missing
+report, and phone viewport, then removed its fixture rows.

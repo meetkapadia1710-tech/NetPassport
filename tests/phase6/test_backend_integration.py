@@ -129,8 +129,10 @@ class Backend:
     engine: Engine
     queue: ScanQueue
 
-    def request(self, path: str, body: dict[str, Any] | None = None) -> tuple[int, Any]:
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+    def request(
+        self, path: str, body: dict[str, Any] | None = None, *, timeout: float = 15
+    ) -> tuple[int, Any]:
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         try:
             if body is None:
                 connection.request("GET", path)
@@ -186,18 +188,26 @@ class Backend:
             "--no-proxy-headers",
         ]
         with launch(args, self.env) as (process, log):
+            last_health = "No response"
 
             def health() -> bool | None:
+                nonlocal last_health
                 if process.poll() is not None:
-                    log.seek(0)
-                    pytest.fail(log.read().decode(errors="replace"))
+                    pytest.fail(f"The test API exited with code {process.returncode}")
                 try:
-                    status, _ = self.request("/healthz")
-                except OSError:
+                    status, _ = self.request("/healthz", timeout=1)
+                except (OSError, http.client.HTTPException) as error:
+                    last_health = repr(error)
                     return None
+                last_health = f"HTTP {status}"
                 return True if status == 200 else None
 
-            wait_for(health, "the test API")
+            try:
+                wait_for(health, "the test API")
+            except pytest.fail.Exception as error:
+                log.seek(0)
+                output = log.read().decode(errors="replace")
+                pytest.fail(f"{error}. Last health check: {last_health}\n{output}")
             yield
 
 
