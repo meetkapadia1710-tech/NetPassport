@@ -1,0 +1,189 @@
+# NetPassport deploy-day checklist
+
+Follow these steps in order using your own two public hostnames:
+- Probe VPS: `probe.example.net`
+- App host (HTTPS dashboard + API): `app.example.net`
+
+Replace `probe.example.net`, `app.example.net`, `10.0.0.20`, and `<user>` with
+your actual hostnames, VPS interface IPv4 address, and SSH user.
+
+## 1. DNS setup
+
+Create DNS records before starting Caddy so automatic Let's Encrypt issuance
+succeeds on the app host:
+
+- `A` (and optional `AAAA`) for `probe.example.net` -> probe VPS public IP
+- `A` (and optional `AAAA`) for `app.example.net` -> app host public IP
+
+Verify propagation from Windows PowerShell:
+
+```powershell
+Resolve-DnsName probe.example.net
+Resolve-DnsName app.example.net
+```
+
+## 2. Probe VPS (`probe.example.net`)
+
+### 2a. Move SSH from TCP 22 to TCP 2222 safely
+
+1. Open the cloud provider's recovery console and keep your existing SSH session
+   open.
+2. Back up `/etc/ssh/sshd_config` and inspect bound ports:
+
+   ```bash
+   sudo cp /etc/ssh/sshd_config /etc/ssh/sshd_config.bak
+   sudo ss -lntup
+   ```
+
+3. Allow TCP `2222` from your management IP in **both** the cloud firewall and
+   host firewall (`ufw`/`nftables`), keeping TCP `22` open until `2222` is
+   verified. On SELinux hosts, authorize port `2222` for `sshd`.
+4. Start a temporary test `sshd` listener on `2222`:
+
+   ```bash
+   sudo /usr/sbin/sshd -t -p 2222
+   sudo systemd-run --unit=netpassport-ssh-preflight /usr/sbin/sshd -D -e -p 2222 -o PidFile=/run/netpassport-ssh-preflight.pid
+   ```
+
+5. From a **second** terminal, verify login on `2222`:
+
+   ```bash
+   ssh -p 2222 <user>@probe.example.net
+   ```
+
+6. Only after login on `2222` succeeds, set `Port 2222` in `/etc/ssh/sshd_config`,
+   validate, stop the temporary listener, and reload primary `sshd`:
+
+   ```bash
+   sudo /usr/sbin/sshd -t
+   sudo /usr/sbin/sshd -T | grep -i '^port '
+   sudo systemctl stop netpassport-ssh-preflight
+   sudo systemctl reload ssh || sudo systemctl reload sshd
+   ```
+
+7. Confirm `2222` works in a new SSH session and TCP `22` is unbound (`sudo ss -lntup | grep ':22 '`).
+
+### 2b. Probe VPS firewall table
+
+| Port | Protocol | Purpose and allowed sources |
+| --- | --- | --- |
+| 2222 | TCP | SSH administration, management sources only |
+| 22, 25, 80, 443, 465, 587, 993, 8080 | TCP | Probe echo, authorized trial networks only |
+| 53, 443, 3478, 5000 | UDP | Probe echo, DNS, QUIC, and STUN, authorized trial networks only |
+| 8000 | TCP | Probe HTTP config and echo, authorized trial networks and app host |
+| 8443 | TCP | Probe TLS fingerprint fixture, authorized trial networks only |
+| Echo and time exceeded | ICMP | Path MTU and traceroute |
+
+Replace the temporary TCP `22` management rule with the trial-network probe
+rule now.
+
+### 2c. Start the probe-only Compose stack
+
+On the probe VPS inside the repo checkout:
+
+```bash
+umask 077
+test ! -e .env || { printf '%s\n' 'Existing .env. Preserve its secrets.' >&2; exit 1; }
+{
+  printf 'NETPASSPORT_PROBE_BIND=%s\n' '10.0.0.20' # replace with probe VPS IPv4 interface
+  printf 'NETPASSPORT_NETWORK_SALT=%s\n' "$(openssl rand -hex 32)"
+} > .env
+docker compose -p netpassport-probe -f docker-compose.yml -f compose.production.yml config --quiet
+docker compose -p netpassport-probe -f docker-compose.yml -f compose.production.yml up -d --build --wait
+docker compose -p netpassport-probe -f docker-compose.yml -f compose.production.yml ps
+```
+
+Save the probe's expected TLS SHA-256 fingerprint for external verification:
+
+```bash
+openssl x509 -in probe/certs/probe.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':'
+```
+
+## 3. App host (`app.example.net`)
+
+### 3a. App host firewall table
+
+| Port | Protocol | Purpose and allowed sources |
+| --- | --- | --- |
+| 22 (or 2222) | TCP | SSH administration, management sources only |
+| 80 | TCP | ACME HTTP-01 TLS challenge and HTTP-to-HTTPS redirect, public |
+| 443 | TCP | Public HTTPS dashboard and API (`https://app.example.net`), public |
+| 5432, 6379, 8000, 5173 | TCP | Private backend services, keep closed publicly |
+
+### 3b. Start the app host Compose stack
+
+On the app host inside the repo checkout:
+
+```bash
+umask 077
+test ! -e .env || { printf '%s\n' 'Existing .env. Preserve its secrets.' >&2; exit 1; }
+{
+  printf 'NETPASSPORT_APP_HOST=%s\n' 'app.example.net'
+  printf 'NETPASSPORT_PROBE_URL=%s\n' 'http://probe.example.net:8000'
+  for key in POSTGRES_PASSWORD REDIS_PASSWORD RATE_SECRET; do
+    secret=$(openssl rand -hex 32) || exit 1
+    printf 'NETPASSPORT_%s=%s\n' "$key" "$secret"
+  done
+} > .env
+docker compose -p netpassport-app -f docker-compose.app.yml config --quiet
+docker compose -p netpassport-app -f docker-compose.app.yml up -d --build --wait
+docker compose -p netpassport-app -f docker-compose.app.yml ps
+```
+
+Confirm HTTPS health from a terminal:
+
+```powershell
+Invoke-RestMethod -Uri 'https://app.example.net/healthz'
+```
+
+## 4. Verify externally from another network
+
+From Windows on a **separate network** (not on the VPS), run:
+
+```powershell
+./scripts/verify-deploy.ps1 -ProbeHost probe.example.net -Fingerprint '<64 hex characters>' -ApiUrl https://app.example.net
+```
+
+Confirm every row prints `PASS`:
+- `HTTP config` (`8000`), all 8 `TCP echo` ports, all 4 `UDP echo` ports, `UDP DNS` (`53`), `TLS SHA-256` (`8443`)
+- `API health` (`443`) and `API upload` (`443`)
+
+If TCP `25` fails while TCP `587` passes, test from a second external network and
+check VPS packet capture for inbound TCP `25` SYNs to distinguish a provider
+SMTP block from a host firewall rule.
+
+## 5. Run the 3 real-network demo scans
+
+On your Windows 11 laptop (with Windows location permission enabled if you want
+Wi-Fi band/signal populated):
+
+```powershell
+$env:NETPASSPORT_PROBE_URL = 'probe.example.net'
+$env:NETPASSPORT_API_URL = 'https://app.example.net'
+```
+
+1. **Network 1 (e.g., Home network):**
+
+   ```powershell
+   netpassport scan --upload --label "Home network"
+   ```
+
+   Review the consent preview, approve with `y`, open the printed report URL in
+   the browser (`https://app.example.net/reports/<slug>`), capture a screenshot,
+   and log the results in `docs/RESULTS_TEMPLATE.md`.
+
+2. **Network 2 (e.g., Campus / Office network):**
+
+   ```powershell
+   netpassport scan --upload --label "Campus network"
+   ```
+
+   Approve upload, verify the shared report, capture a screenshot, and log it.
+
+3. **Network 3 (e.g., Phone hotspot):**
+
+   ```powershell
+   netpassport scan --upload --label "Phone hotspot"
+   ```
+
+   Approve upload, verify the shared report, capture a screenshot, and log it.

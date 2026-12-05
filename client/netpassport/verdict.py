@@ -24,6 +24,7 @@ class Requirement(RuleModel):
     checks: tuple[str, ...] = Field(min_length=1)
     label: str = Field(min_length=1)
     failed_reason: str = Field(min_length=1)
+    skipped_reason: str | None = Field(default=None, min_length=1)
     on_fail: Failure = "blocked"
     optional: bool = False
 
@@ -118,7 +119,10 @@ def app_verdict(rule: AppRule, checks: Evidence, minimum_mtu: int) -> AppVerdict
         elif "warn" in states:
             reason = f"{requirement.label} showed problems."
         else:
-            reason = f"{requirement.label} could not be verified."
+            reason = (
+                requirement.skipped_reason
+                or f"{requirement.label} could not be verified."
+            )
         if risky_reason is None:
             risky_reason = reason
     if risky_reason is not None:

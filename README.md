@@ -64,3 +64,11 @@ Run `./scripts/dev.ps1 -Action Down` to stop the local services and keep your
 data. See the [deployment guide](docs/DEPLOY.md), [architecture](docs/ARCHITECTURE.md),
 [scan checks](docs/SYLLABUS_MAPPING.md), [scoring](docs/SCORING.md), and
 [privacy policy](docs/PRIVACY.md).
+
+## Limitations
+
+- Verdicts are estimated from the path to your own probe, not real app sessions.
+- The TLS check detects interception by untrusted certificates but cannot detect
+  interception by a root CA already installed on the device.
+- NAT type is not implemented.
+- The Wi-Fi check needs Windows location permission.

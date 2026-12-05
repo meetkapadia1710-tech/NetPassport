@@ -82,7 +82,10 @@ class TlsCheck(Check):
         if self.expected_fingerprint is None:
             return CheckResult(
                 status="skip",
-                error="skip: cannot verify probe TLS fingerprint without API config.",
+                error=(
+                    "skip: cannot verify — could not reach NetPassport's API "
+                    "to verify the certificate."
+                ),
             )
         if self.port is None:
             return CheckResult(

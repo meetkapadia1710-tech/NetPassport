@@ -373,3 +373,18 @@ Added table-driven unit tests in `client/tests/phase5/test_verdict.py` covering
 | Iteration | Failure | Change | Result |
 | --- | --- | --- | --- |
 | 1 | None | Added `tls_interception` to `web` verdict rules and added skipped-check table tests, then ran `./scripts/gate.ps1 -All` | Pass (18/18 checks: Secret scan, Ruff, mypy, 247 Python unit, ESLint, TypeScript, 6 web unit, 69 integration, Phase 0–9 smoke; verdict coverage 100.00%) |
+
+### Public deployment readiness
+
+Added the `Limitations` section to `README.md`, added `skipped_reason` to
+`client/netpassport/verdict.py` and `client/netpassport/verdict_rules.yaml` so
+skipped `tls_interception` checks explain the unreachable API in plain English
+for both `exam_portal` and `web` verdicts, updated `TlsCheck` error wording,
+and added unit tests in `client/tests/phase5/test_verdict.py`. Scanned all 17
+commits (487 git objects) in full git history with zero leaked secrets or
+`.env` files found (only public `probe/certs/` diagnostic fixtures and local
+dev defaults). Created `docs/DEMO_CHECKLIST.md` and `docs/RESULTS_TEMPLATE.md`.
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | None | Added README limitations, API-unreachable verdict reasons, unit tests, and demo checklist/results template, then ran `./scripts/gate.ps1 -All` | Pass (18/18 checks: Secret scan, Ruff, mypy, 249 Python unit, ESLint, TypeScript, 6 web unit, 69 integration, Phase 0–9 smoke; verdict coverage 100.00% at 115/115 lines) |

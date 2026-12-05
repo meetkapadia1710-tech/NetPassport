@@ -309,3 +309,28 @@ def test_skipped_checks_never_produce_plain_ok_and_receive_zero_score(
     for app, verdict in by_app.items():
         if app not in expected_apps:
             assert verdict.status == "ok"
+
+
+@pytest.mark.parametrize(
+    ("app", "expected_phrase"),
+    [
+        (
+            "exam_portal",
+            "Could not reach NetPassport's API to verify the certificate. "
+            "This may be the network, not the exam portal.",
+        ),
+        (
+            "web",
+            "Could not reach NetPassport's API to verify the certificate. "
+            "This may be the network, not the website.",
+        ),
+    ],
+)
+def test_skipped_tls_verdict_explains_unreachable_api_in_plain_english(
+    app: AppId, expected_phrase: str
+) -> None:
+    report = assess(baseline({"tls_interception": "skip"}), load_rules())
+    verdict = next(item for item in report.verdicts if item.app == app)
+    assert verdict.status == "risky"
+    assert expected_phrase.casefold() in verdict.reason.casefold()
+    assert report.score == 88
