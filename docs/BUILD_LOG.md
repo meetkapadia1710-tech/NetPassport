@@ -406,3 +406,26 @@ Windows PowerShell certificate fingerprint commands.
 | Iteration | Failure | Change | Result |
 | --- | --- | --- | --- |
 | 1 | None | Added multi-stage probe Dockerfile, production cert generation + fixture refusal, unit/integration tests, and docs updates, then ran `./scripts/gate.ps1 -All` | Pass (18/18 checks: Secret scan, Ruff, mypy, 253 Python unit, ESLint, TypeScript, 6 web unit, 70 integration, Phase 0–9 smoke) |
+
+### IPv6 reachability consistency and DNS test zone clarity
+
+Fixed two inconsistencies in `client/netpassport/m3.py` and
+`client/netpassport/m5.py`:
+
+- **IPv6 reachability:** Phase 2 smoke (`--probe localhost`) previously printed
+  `fail` while Phases 3 and 4 (`--probe 127.0.0.1`) printed `skip` because
+  Windows resolves `localhost` to `::1` and rejects connections to the
+  IPv4-only Compose probe (`127.0.0.1`), and Windows reports missing IPv6
+  network routes as `WinError 1231` (`errno == EINVAL`). Added
+  `NO_LOCAL_ROUTE_WINERROR` (`1231`, `10049`, `10051`) /
+  `UNSUPPORTED_FAMILY_WINERROR` checks and an IPv4-only `localhost` fallback
+  check so missing probe IPv6 or missing network IPv6 routes consistently return
+  `skip` without affecting the score, while blocked IPv6 still returns `fail`.
+- **System DNS test zone:** Updated `SystemDnsCheck` to report `"Resolver
+  filtering was not checked because no DNS test zone is configured."` when
+  `--dns-zone` is omitted, and documented the exact `probe.<zone>` / `echo.<zone>`
+  records and `NXDOMAIN` check in `docs/DEMO_CHECKLIST.md` and `docs/CLIENT.md`.
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | None | Fixed `IPReachabilityCheck` Windows route and `localhost` handling, updated `SystemDnsCheck` skip message, added unit/integration tests and DNS test zone docs, then ran `./scripts/gate.ps1 -All` | Pass (18/18 checks: Secret scan, Ruff, mypy, 258 Python unit, ESLint, TypeScript, 6 web unit, 71 integration, Phase 0–9 smoke) |

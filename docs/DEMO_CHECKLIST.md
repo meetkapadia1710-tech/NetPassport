@@ -22,6 +22,40 @@ Resolve-DnsName probe.example.net
 Resolve-DnsName app.example.net
 ```
 
+## DNS test zone setup
+
+Optional (required only if you want `dns_system` to test your local OS resolver
+for DNS filtering or NXDOMAIN hijacking instead of skipping with `"Resolver
+filtering was not checked because no DNS test zone is configured"`).
+
+Choose a dedicated zone you own (for example, `dnstest.example.net`, or a
+domain `<domain>` where `probe.<domain>` does not collide with your probe VPS
+hostname) and set `PROBE_DNS_ZONE=<zone>` on the probe. Publish these exact
+fixture records in that zone:
+
+| Record name | Type | Value | What `dns_system` checks |
+| --- | --- | --- | --- |
+| `probe.<zone>` | `A` | `192.0.2.42` | Compares the OS resolver's IPv4 answer to the probe's advertised fixture |
+| `probe.<zone>` | `AAAA` | `2001:db8::42` | Compares the OS resolver's IPv6 answer to the probe's advertised fixture |
+| `echo.<zone>` | `A` | `198.51.100.42` | Verifies a second host in the zone is not filtered or rewritten |
+| `missing-<12hex>.<zone>` | (none) | `NXDOMAIN` (no wildcard `A`) | Queries a random unregistered name and fails (`wildcarded_nxdomain`) if a resolver returns an IP |
+
+(For example, if you configure `PROBE_DNS_ZONE=dnstest.example.net`, publish
+`probe.dnstest.example.net` `A` `192.0.2.42`, `probe.dnstest.example.net` `AAAA`
+`2001:db8::42`, and `echo.dnstest.example.net` `A` `198.51.100.42`, or delegate
+`dnstest.example.net` via `NS` to `probe.example.net`. If you configure
+`PROBE_DNS_ZONE=<domain>` directly, the checked records are `probe.<domain>`
+and `echo.<domain>`.)
+
+Verify the records from PowerShell before scanning with `--dns-zone <zone>`:
+
+```powershell
+Resolve-DnsName "probe.<zone>" -Type A
+Resolve-DnsName "probe.<zone>" -Type AAAA
+Resolve-DnsName "echo.<zone>" -Type A
+netpassport scan --dns-zone <zone>
+```
+
 ## 2. Probe VPS (`probe.example.net`)
 
 ### 2a. Move SSH from TCP 22 to TCP 2222 safely

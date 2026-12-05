@@ -25,6 +25,8 @@ from netpassport.windows import run_command
 
 UNSUPPORTED_FAMILY = {errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT, 10043, 10047}
 NO_LOCAL_ROUTE = {errno.EADDRNOTAVAIL, errno.ENETUNREACH, 10049, 10051}
+NO_LOCAL_ROUTE_WINERROR = {1231, 10049, 10051}
+UNSUPPORTED_FAMILY_WINERROR = {10043, 10047}
 
 
 class AsnResponse(BaseModel):
@@ -98,15 +100,33 @@ class IPReachabilityCheck(Check):
             )
             elapsed_ms = (perf_counter() - started) * 1000
         except OSError as error:
+            winerror = getattr(error, "winerror", None)
             if isinstance(error, socket.gaierror) and error.errno in NO_ADDRESS:
                 return CheckResult(
                     status="skip", error=f"Probe has no IPv{self.version} address."
                 )
-            if error.errno in UNSUPPORTED_FAMILY or (
-                self.version == 6 and error.errno in NO_LOCAL_ROUTE
+            if (
+                error.errno in UNSUPPORTED_FAMILY
+                or winerror in UNSUPPORTED_FAMILY_WINERROR
+                or (
+                    self.version == 6
+                    and (
+                        error.errno in NO_LOCAL_ROUTE
+                        or winerror in NO_LOCAL_ROUTE_WINERROR
+                    )
+                )
             ):
                 return CheckResult(
                     status="skip", error=f"IPv{self.version} is unavailable."
+                )
+            if (
+                self.version == 6
+                and isinstance(error, ConnectionRefusedError)
+                and self.target.host.removesuffix(".").lower() == "localhost"
+                and await self._ipv4_loopback_responds()
+            ):
+                return CheckResult(
+                    status="skip", error="Probe has no IPv6 address."
                 )
             return CheckResult(
                 status="fail",
@@ -118,6 +138,18 @@ class IPReachabilityCheck(Check):
         return CheckResult(
             status="ok", value={"reachable": True, "connect_ms": round(elapsed_ms, 2)}
         )
+
+    async def _ipv4_loopback_responds(self) -> bool:
+        try:
+            _, writer = await asyncio.open_connection(
+                "127.0.0.1", self.target.port, family=socket.AF_INET
+            )
+        except OSError:
+            return False
+        writer.close()
+        with suppress(ConnectionError):
+            await writer.wait_closed()
+        return True
 
 
 class PathMtuCheck(Check):

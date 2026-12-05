@@ -150,6 +150,14 @@ def test_system_dns_never_queries_a_zone_from_untrusted_metadata() -> None:
 
     result = asyncio.run(SystemDnsCheck("different.test", SETTINGS, resolve).run())
     assert result.status == "skip"
+    assert "does not match" in (result.error or "")
+
+    unconfigured = asyncio.run(SystemDnsCheck(None, SETTINGS, resolve).run())
+    assert unconfigured.status == "skip"
+    assert (
+        unconfigured.error
+        == "Resolver filtering was not checked because no DNS test zone is configured."
+    )
 
 
 @pytest.mark.parametrize(

@@ -53,12 +53,21 @@ shows the status of each metric. The captive portal response uses a header
 for its marker because HTTP 204 has an empty response body.
 [RFC 9110 §15.3.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.5)
 
-To compare DNS answers with the system resolver, configure a DNS zone you
-control in `PROBE_DNS_ZONE` and publish the probe's advertised A and AAAA
-records through your DNS. Then run `netpassport scan --probe <your-probe> --dns-zone <your-zone>`.
-The client checks the two fixture names for filtering or changed answers,
-then checks a random unregistered name for wildcarding. Without a matching
-operator-selected zone, the system resolver check is skipped.
+To compare DNS answers with the system resolver (`dns_system`), configure a DNS
+zone `<zone>` you control in `PROBE_DNS_ZONE` on the probe and publish these
+exact fixture records in your authoritative DNS (with no wildcard `A` record):
+
+- `probe.<zone>` `A` `192.0.2.42`
+- `probe.<zone>` `AAAA` `2001:db8::42`
+- `echo.<zone>` `A` `198.51.100.42`
+
+Then run `netpassport scan --probe <your-probe> --dns-zone <zone>`. The client
+resolves each of those three records through the OS system resolver and checks
+exact equality against the probe's advertised records, then queries a random
+unregistered `missing-<12hex>.<zone>` `A` record to verify `NXDOMAIN` (detecting
+DNS filtering, modified answers, or wildcard hijacking). Without `--dns-zone`,
+`dns_system` skips with `"Resolver filtering was not checked because no DNS test
+zone is configured."`.
 
 ## Upload and history
 

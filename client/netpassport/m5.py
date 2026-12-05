@@ -220,13 +220,21 @@ class SystemDnsCheck(Check):
         self.lookup = lookup
 
     async def run(self) -> CheckResult:
-        if (
-            self.zone is None
-            or self.settings is None
-            or self.zone != self.settings.dns_zone
-        ):
+        if self.zone is None:
             return CheckResult(
-                status="skip", error="An owned matching DNS zone is required."
+                status="skip",
+                error=(
+                    "Resolver filtering was not checked because no DNS test zone "
+                    "is configured."
+                ),
+            )
+        if self.settings is None or self.zone != self.settings.dns_zone:
+            return CheckResult(
+                status="skip",
+                error=(
+                    "Resolver filtering was not checked because the probe DNS "
+                    "test zone does not match."
+                ),
             )
         try:
             zone, records = dns_records(self.settings)
