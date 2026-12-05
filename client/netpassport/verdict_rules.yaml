@@ -43,10 +43,11 @@
     {
       "app": "web",
       "label": "Web browsing",
-      "ok_reason": "HTTPS and DNS responded, and the MTU met the minimum.",
+      "ok_reason": "HTTPS, DNS, and TLS passed, and the MTU met the minimum.",
       "requirements": [
         {"checks": ["tcp_443"], "label": "HTTPS on TCP port 443", "failed_reason": "The HTTPS port did not respond."},
         {"checks": ["dns"], "label": "Probe DNS", "failed_reason": "Probe DNS answers could not be trusted."},
+        {"checks": ["tls_interception"], "label": "TLS certificate", "failed_reason": "The TLS certificate check failed."},
         {"checks": ["path_mtu.sanity"], "label": "Path MTU", "failed_reason": "The path MTU could not support the minimum packet size.", "on_fail": "risky"},
         {"checks": ["dns_system"], "label": "System DNS", "failed_reason": "The system resolver filtered or changed DNS answers.", "on_fail": "risky", "optional": true}
       ]

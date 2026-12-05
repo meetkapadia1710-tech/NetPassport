@@ -358,3 +358,18 @@ Pulled `node:24-slim` locally and ran `./scripts/gate.ps1 -All` with
 | 1 | None | Pulled `node:24-slim` and ran `./scripts/gate.ps1 -All` after the TLS trust fix | Pass (18/18 checks: Secret scan, Ruff, mypy, 239 Python unit, ESLint, TypeScript, 6 web unit, 69 integration, Phase 0–9 smoke) |
 | 2 (clean `down -v`) | None | Reset Compose volumes with `docker compose down -v` and reran `./scripts/gate.ps1 -All` | Pass (18/18 checks) |
 | 3 (clean `down -v`) | None | Reset Compose volumes with `docker compose down -v` and reran `./scripts/gate.ps1 -All` | Pass (18/18 checks) |
+
+### Skipped-check verdict hardening
+
+Added `tls_interception` as a required check for `web` in
+`client/netpassport/verdict_rules.yaml` and updated `docs/SCORING.md` so that
+skipping `tls_interception` (for example `skip: cannot verify`) marks both
+`exam_portal` and `web` as `risky` (`TLS certificate could not be verified.`)
+rather than plain `ok`, and awards zero score points for the skipped check.
+Added table-driven unit tests in `client/tests/phase5/test_verdict.py` covering
+`skip` on `tls_interception`, `dns`, `path_mtu`, `stun`, `udp_3478`, and
+`udp_quality`.
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | None | Added `tls_interception` to `web` verdict rules and added skipped-check table tests, then ran `./scripts/gate.ps1 -All` | Pass (18/18 checks: Secret scan, Ruff, mypy, 247 Python unit, ESLint, TypeScript, 6 web unit, 69 integration, Phase 0–9 smoke; verdict coverage 100.00%) |

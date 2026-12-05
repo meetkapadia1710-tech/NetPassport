@@ -133,6 +133,18 @@ def baseline(edits: Mapping[str, Status | None]) -> list[CheckEntry]:
         ("web", {}, "ok", "MTU met the minimum"),
         ("web", {"tcp_443": "fail"}, "blocked", "HTTPS port did not respond"),
         ("web", {"dns": "fail"}, "blocked", "DNS answers could not be trusted"),
+        (
+            "web",
+            {"tls_interception": "fail"},
+            "blocked",
+            "TLS certificate check failed",
+        ),
+        (
+            "web",
+            {"tls_interception": "skip"},
+            "risky",
+            "TLS certificate could not be verified",
+        ),
         ("web", {"path_mtu": "fail"}, "risky", "MTU could not support"),
         ("web", {"path_mtu": "skip"}, "risky", "Path MTU could not be verified"),
         ("web", {"path_mtu": "warn"}, "risky", "Path MTU showed problems"),
@@ -231,3 +243,69 @@ def test_rules_reject_incomplete_apps_and_weights() -> None:
         RuleSet.model_validate_json(
             json.dumps({**data, "weights": data["weights"][:-1]})
         )
+
+
+@pytest.mark.parametrize(
+    ("skipped_check", "expected_apps", "expected_reason", "expected_score"),
+    [
+        (
+            "tls_interception",
+            ("exam_portal", "web"),
+            "TLS certificate could not be verified",
+            88,
+        ),
+        (
+            "dns",
+            ("exam_portal", "web"),
+            "Probe DNS could not be verified",
+            86,
+        ),
+        (
+            "path_mtu",
+            ("web",),
+            "Path MTU could not be verified",
+            94,
+        ),
+        (
+            "stun",
+            ("video_call",),
+            "STUN could not be verified",
+            92,
+        ),
+        (
+            "udp_3478",
+            ("video_call",),
+            "Video UDP echo could not be verified",
+            92,
+        ),
+        (
+            "udp_quality",
+            ("video_call",),
+            "Packet loss could not be verified",
+            86,
+        ),
+    ],
+)
+def test_skipped_checks_never_produce_plain_ok_and_receive_zero_score(
+    skipped_check: str,
+    expected_apps: tuple[AppId, ...],
+    expected_reason: str,
+    expected_score: int,
+) -> None:
+    entries = baseline({skipped_check: None}) + [
+        CheckEntry(
+            name=skipped_check,
+            module="M5",
+            status="skip",
+            error="skip: cannot verify",
+        )
+    ]
+    report = assess(entries, load_rules())
+    assert report.score == expected_score
+    by_app = {item.app: item for item in report.verdicts}
+    for app in expected_apps:
+        assert by_app[app].status == "risky"
+        assert expected_reason in by_app[app].reason
+    for app, verdict in by_app.items():
+        if app not in expected_apps:
+            assert verdict.status == "ok"

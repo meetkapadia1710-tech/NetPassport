@@ -11,7 +11,7 @@ JSON-compatible syntax of YAML 1.2. [YAML 1.2.2 §1.2](https://yaml.org/spec/1.2
 | Email | At least one outgoing port from 25, 465, or 587, plus secure IMAP on port 993 |
 | Video calls | UDP echo on port 3478, STUN, low packet loss, and low jitter |
 | Exam portal | TCP port 443, probe DNS, and a matching TLS certificate |
-| Web browsing | TCP port 443, probe DNS, and at least 1280 bytes of confirmed path MTU |
+| Web browsing | TCP port 443, probe DNS, a matching TLS certificate, and at least 1280 bytes of confirmed path MTU |
 
 A verdict is `ok` when every requirement passes. A warning, missing check,
 or skip on a required measurement makes the result `risky`. A failed
