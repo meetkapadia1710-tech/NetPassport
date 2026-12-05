@@ -93,10 +93,27 @@ docker compose -p netpassport-probe -f docker-compose.yml -f compose.production.
 docker compose -p netpassport-probe -f docker-compose.yml -f compose.production.yml ps
 ```
 
-Save the probe's expected TLS SHA-256 fingerprint for external verification:
+On first start, the production probe image omits `probe/certs/` test fixtures,
+generates a fresh key and self-signed certificate inside the `probe-salt`
+volume (`/var/lib/netpassport/probe-tls.key` and
+`/var/lib/netpassport/probe-tls.pem`), and refuses to start if any committed
+fixture certificate is present.
+
+Save the live production probe's expected TLS SHA-256 fingerprint on the Linux
+probe VPS for external verification:
 
 ```bash
-openssl x509 -in probe/certs/probe.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':'
+docker compose -p netpassport-probe -f docker-compose.yml -f compose.production.yml exec -T probe openssl x509 -in /var/lib/netpassport/probe-tls.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':'
+```
+
+If you copy `probe-tls.pem` to Windows instead, compute its SHA-256 fingerprint
+in PowerShell:
+
+```powershell
+$pem = Get-Content -Raw '.\probe-tls.pem'
+$b64 = $pem -replace '-----BEGIN CERTIFICATE-----|-----END CERTIFICATE-----|\s', ''
+$sha = [Security.Cryptography.SHA256]::Create()
+($sha.ComputeHash([Convert]::FromBase64String($b64)) | ForEach-Object { $_.ToString('x2') }) -join ''
 ```
 
 ## 3. App host (`app.example.net`)

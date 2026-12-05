@@ -18,10 +18,19 @@ services:
     profiles: ["app"]
 
   probe:
+    build:
+      context: ./probe
+      target: production
+    image: netpassport-probe:production
     restart: unless-stopped
     environment:
+      NETPASSPORT_ENV: production
       PROBE_PORT_OFFSET: "0"
+      PROBE_TLS_CERT_FILE: /var/lib/netpassport/probe-tls.pem
+      PROBE_TLS_KEY_FILE: /var/lib/netpassport/probe-tls.key
       NETPASSPORT_NETWORK_SALT: ${NETPASSPORT_NETWORK_SALT:?Set the shared deployment salt}
+    volumes:
+      - probe-salt:/var/lib/netpassport
     sysctls:
       net.ipv4.ip_unprivileged_port_start: "0"
     ports: !override

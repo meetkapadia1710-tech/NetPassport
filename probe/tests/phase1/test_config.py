@@ -1,7 +1,21 @@
+import asyncio
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 from probe.config import TCP_PORTS, UDP_PORTS, Chaos, load_config
-from probe.service import CERT, fingerprint, public_config
+from probe.service import (
+    CERT,
+    FIXTURE_FINGERPRINTS,
+    WRONG_CERT,
+    fingerprint,
+    public_config,
+    resolve_tls_material,
+    run,
+)
 
 
 @pytest.mark.unit
@@ -82,3 +96,77 @@ def test_invalid_config(name: str, value: str, message: str) -> None:
 )
 def test_drop_boundaries(percentage: int, roll: float, drops: bool) -> None:
     assert Chaos(drop_pct=percentage).drops(roll) is drops
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("fixture_cert", [CERT, WRONG_CERT])
+def test_production_mode_refuses_fixture_certificates(fixture_cert: Path) -> None:
+    env = {
+        "NETPASSPORT_ENV": "production",
+        "PROBE_TLS_CERT_FILE": str(fixture_cert),
+        "PROBE_TLS_KEY_FILE": str(fixture_cert.with_suffix(".key")),
+    }
+    with pytest.raises(ValueError, match="committed test fixture certificate"):
+        resolve_tls_material(env)
+
+    result = subprocess.run(
+        [sys.executable, "-m", "probe"],
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert "committed test fixture certificate" in result.stderr
+
+
+@pytest.mark.unit
+def test_production_mode_generates_fresh_cert_and_publishes_its_fingerprint(
+    tmp_path: Path,
+) -> None:
+    cert_path = tmp_path / "probe-tls.pem"
+    key_path = tmp_path / "probe-tls.key"
+    env = {
+        "NETPASSPORT_ENV": "production",
+        "PROBE_TLS_CERT_FILE": str(cert_path),
+        "PROBE_TLS_KEY_FILE": str(key_path),
+    }
+    resolved_cert, resolved_key = resolve_tls_material(env)
+    assert (resolved_cert, resolved_key) == (cert_path, key_path)
+    assert cert_path.is_file() and key_path.is_file()
+    generated_fp = fingerprint(cert_path)
+    assert generated_fp not in FIXTURE_FINGERPRINTS
+    assert (
+        public_config(load_config({}), cert_path=cert_path)["tls_fingerprint_sha256"]
+        == generated_fp
+    )
+    # Subsequent startups reuse the persisted certificate rather than regenerating.
+    assert resolve_tls_material(env) == (cert_path, key_path)
+    assert fingerprint(cert_path) == generated_fp
+
+
+@pytest.mark.unit
+def test_dev_mode_uses_fixture_certs_and_prod_rejects_incomplete_or_chaos(
+    tmp_path: Path,
+) -> None:
+    assert resolve_tls_material({}) == (CERT, CERT.with_suffix(".key"))
+    with pytest.raises(ValueError, match="both PROBE_TLS_CERT_FILE"):
+        resolve_tls_material({"PROBE_TLS_CERT_FILE": str(CERT)})
+    orphan_cert = tmp_path / "orphan.pem"
+    orphan_cert.write_text("placeholder", encoding="ascii")
+    with pytest.raises(ValueError, match="must exist together"):
+        resolve_tls_material(
+            {
+                "NETPASSPORT_ENV": "production",
+                "PROBE_TLS_CERT_FILE": str(orphan_cert),
+                "PROBE_TLS_KEY_FILE": str(tmp_path / "missing.key"),
+            }
+        )
+    with pytest.raises(ValueError, match="wrong_cert is not allowed in production"):
+        asyncio.run(
+            run(
+                load_config({"PROBE_CHAOS": '{"tls":{"mode":"wrong_cert"}}'}),
+                {"NETPASSPORT_ENV": "production"},
+            )
+        )

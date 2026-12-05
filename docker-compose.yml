@@ -106,7 +106,9 @@ services:
       retries: 15
 
   probe: &probe
-    build: ./probe
+    build:
+      context: ./probe
+      target: dev
     image: netpassport-probe:local
     environment:
       PROBE_HOST: 0.0.0.0

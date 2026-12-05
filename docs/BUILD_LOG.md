@@ -388,3 +388,21 @@ dev defaults). Created `docs/DEMO_CHECKLIST.md` and `docs/RESULTS_TEMPLATE.md`.
 | Iteration | Failure | Change | Result |
 | --- | --- | --- | --- |
 | 1 | None | Added README limitations, API-unreachable verdict reasons, unit tests, and demo checklist/results template, then ran `./scripts/gate.ps1 -All` | Pass (18/18 checks: Secret scan, Ruff, mypy, 249 Python unit, ESLint, TypeScript, 6 web unit, 69 integration, Phase 0–9 smoke; verdict coverage 100.00% at 115/115 lines) |
+
+### Production probe TLS certificate generation and fixture guard
+
+Split `probe/Dockerfile` into `production` (no `probe/certs/` test fixtures)
+and `dev` targets; updated `docker-compose.yml` to target `dev` and
+`compose.production.yml` to target `production` with `NETPASSPORT_ENV=production`
+and persistent certificate paths (`/var/lib/netpassport/probe-tls.pem` and
+`probe-tls.key` in the `probe-salt` volume). Updated `probe/service.py` and
+`probe/__main__.py` so production mode auto-generates a fresh ECDSA P-256
+key and self-signed certificate on first start, publishes the live production
+certificate's SHA-256 fingerprint at `/v1/probe/config`, and refuses to start
+with exit code 1 if any committed fixture certificate fingerprint is detected.
+Updated `docs/DEPLOY.md` and `docs/DEMO_CHECKLIST.md` with Linux `openssl` and
+Windows PowerShell certificate fingerprint commands.
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | None | Added multi-stage probe Dockerfile, production cert generation + fixture refusal, unit/integration tests, and docs updates, then ran `./scripts/gate.ps1 -All` | Pass (18/18 checks: Secret scan, Ruff, mypy, 253 Python unit, ESLint, TypeScript, 6 web unit, 70 integration, Phase 0–9 smoke) |

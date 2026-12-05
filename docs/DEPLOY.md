@@ -93,8 +93,14 @@ docker compose -p netpassport-probe -f docker-compose.yml -f compose.production.
 docker compose -p netpassport-probe -f docker-compose.yml -f compose.production.yml ps
 ```
 
-`compose.production.yml` assigns the non-probe services to the `app` profile, so
-only `probe` starts on the probe VPS.
+`compose.production.yml` builds the `production` probe image target (without the
+`probe/certs/` test fixtures), sets `NETPASSPORT_ENV=production`, and assigns
+the non-probe services to the `app` profile so only `probe` starts on the
+probe VPS. On first start, the probe generates a fresh private key and
+self-signed certificate inside the `probe-salt` Docker volume
+(`/var/lib/netpassport/probe-tls.key` and `/var/lib/netpassport/probe-tls.pem`),
+publishes that certificate's SHA-256 fingerprint at `/v1/probe/config`, and
+refuses to start if a committed fixture certificate is detected.
 
 ## 2. App host (`app.example.net`)
 
@@ -143,14 +149,15 @@ minute.
 
 ## 3. Verify externally
 
-From the trusted checkout, obtain the probe certificate's expected SHA-256
-fingerprint and copy it over an authenticated channel to the Windows operator:
+From the probe VPS, obtain the generated production probe certificate's
+SHA-256 fingerprint and copy it over an authenticated channel to the Windows
+operator:
 
 ```bash
-openssl x509 -in probe/certs/probe.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':'
+docker compose -p netpassport-probe -f docker-compose.yml -f compose.production.yml exec -T probe openssl x509 -in /var/lib/netpassport/probe-tls.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':'
 ```
 
-From Windows on **another network**, use PowerShell 7 and Python 3.12. Repeat
+From Windows on **another network**, use PowerShell and Python 3.12. Repeat
 from each trial network whose firewall rules you want to verify:
 
 ```powershell
@@ -166,9 +173,10 @@ The verifier checks:
 - End-to-end scan intake over HTTPS (`POST https://app.example.net/v1/scans`
   followed by `GET https://app.example.net/v1/reports/<slug>`).
 
-The bundled probe certificate and key are public diagnostic fixtures for pin
-comparison; Caddy provisions an independent trusted TLS certificate for
-`app.example.net`.
+The `probe/certs/` files in the repository are for local development and tests
+only and are excluded from the production probe image. Production probes
+generate their own key and self-signed certificate for pin verification, while
+Caddy provisions an independent trusted TLS certificate for `app.example.net`.
 
 The client fetches the probe port configuration and expected TLS SHA-256
 fingerprint from `https://app.example.net/v1/probe/config` over verified HTTPS
