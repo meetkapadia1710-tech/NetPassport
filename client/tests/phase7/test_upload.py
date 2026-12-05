@@ -4,9 +4,12 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from typer.testing import CliRunner
 
+from netpassport import cli
 from netpassport.history import HistoryStore, PendingUpload
 from netpassport.models import CheckEntry, ScanReport
+from netpassport.transport import ProbeTarget
 from netpassport.upload import (
     BACKOFF,
     UploadReply,
@@ -194,11 +197,19 @@ def test_permanent_rejections_and_long_rate_limits_do_not_retry() -> None:
         "http://user@127.0.0.1",
         "https://example.test?data=secret",
         "http://",
+        "http://app.example.net",
+        "http://192.0.2.10:8000",
     ],
 )
-def test_api_url_rejects_non_origin_or_credentials(url: str) -> None:
+def test_api_url_rejects_non_origin_credentials_or_remote_http(url: str) -> None:
     with pytest.raises(ValueError, match="API base URL"):
         api_base(url)
+
+
+def test_api_url_allows_loopback_http_and_remote_https() -> None:
+    assert api_base("http://localhost:8000/") == "http://localhost:8000"
+    assert api_base("http://127.0.0.1:8000") == "http://127.0.0.1:8000"
+    assert api_base("https://app.example.net/") == "https://app.example.net"
 
 
 def test_saved_queue_is_scoped_to_original_api_and_completion_clears_payload(
@@ -223,3 +234,94 @@ def test_saved_queue_is_scoped_to_original_api_and_completion_clears_payload(
     assert row == (None, None)
     [item] = reloaded.recent(10)
     assert (item.status, item.report_url) == ("uploaded", url)
+
+
+@pytest.mark.parametrize(
+    ("value", "port", "expected"),
+    [
+        ("localhost", None, ProbeTarget("localhost", 18000)),
+        ("probe.example.net", None, ProbeTarget("probe.example.net", 8000)),
+        ("probe.example.net", 18000, ProbeTarget("probe.example.net", 18000)),
+        ("http://127.0.0.1:18000", None, ProbeTarget("127.0.0.1", 18000)),
+        ("http://localhost:18000/", None, ProbeTarget("localhost", 18000)),
+        ("http://[::1]:18000", None, ProbeTarget("::1", 18000)),
+    ],
+)
+def test_probe_target_accepts_urls_and_hostnames(
+    value: str, port: int | None, expected: ProbeTarget
+) -> None:
+    assert ProbeTarget.from_host(value, port) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://probe.example.net",
+        "http://probe.example.net:8000",
+        "http://192.0.2.10:8000",
+        "http://user@127.0.0.1",
+        "http://127.0.0.1/v1/probe/config",
+        "http://127.0.0.1?x=1",
+        "http://",
+        "http://127.0.0.1:99999",
+    ],
+)
+def test_probe_target_rejects_invalid_and_remote_http_urls(value: str) -> None:
+    with pytest.raises(ValueError):
+        ProbeTarget.from_host(value, None)
+
+
+def test_cli_scan_reads_probe_and_api_env_vars_and_flags(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[tuple[ProbeTarget, str | None]] = []
+
+    async def fake_scan(
+        target: ProbeTarget,
+        *args: object,
+        api_url: str | None = None,
+        **kwargs: object,
+    ) -> ScanReport:
+        seen.append((target, api_url))
+        return ScanReport(duration_ms=10, checks=[])
+
+    def fake_upload(
+        report: ScanReport,
+        store: HistoryStore,
+        target: ProbeTarget,
+        origin: str,
+        *args: object,
+    ) -> None:
+        seen[-1] = (target, origin)
+
+    monkeypatch.setattr(cli, "scan_probe", fake_scan)
+    monkeypatch.setattr(cli, "upload_scan", fake_upload)
+    monkeypatch.setenv("NETPASSPORT_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("NETPASSPORT_PROBE_URL", "probe.example.net")
+    monkeypatch.setenv("NETPASSPORT_API_URL", "https://app.example.net")
+
+    runner = CliRunner()
+    env_result = runner.invoke(cli.app, ["scan", "--upload", "--yes"])
+    assert env_result.exit_code == 0, env_result.output
+    assert seen[-1] == (
+        ProbeTarget("probe.example.net", 8000),
+        "https://app.example.net",
+    )
+
+    flag_result = runner.invoke(
+        cli.app,
+        [
+            "scan",
+            "--probe",
+            "localhost",
+            "--upload",
+            "--api",
+            "https://override.example.net:8443",
+            "--yes",
+        ],
+    )
+    assert flag_result.exit_code == 0, flag_result.output
+    assert seen[-1] == (
+        ProbeTarget("localhost", 18000),
+        "https://override.example.net:8443",
+    )

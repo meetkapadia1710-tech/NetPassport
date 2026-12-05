@@ -5,12 +5,26 @@ With that Python environment active, start the local probe with
 `./scripts/dev.ps1 -Action Up`, then run:
 
 ```powershell
-netpassport scan --probe localhost
+netpassport scan
 ```
 
-Pass the hostname or IP of your own probe to scan over a network. The
-configuration port defaults to 18000 on loopback and 8000 otherwise. Use
-`--config-port` if your probe is listening on a different HTTP port.
+By default, `--probe` reads `NETPASSPORT_PROBE_URL` and defaults to
+`http://127.0.0.1:18000`. Pass a hostname, IP, or loopback `http://` URL via
+`--probe` or `NETPASSPORT_PROBE_URL` to scan over a network. Plain `http://`
+probe or API URLs are allowed only for `localhost` / `127.0.0.1` development.
+When given a hostname or IP without a port, the probe port defaults to 18000
+on loopback and 8000 otherwise. Use `--config-port` if your probe is listening
+on a different HTTP port.
+
+For a public two-host deployment, configure the two public hostnames separately:
+
+- Probe VPS (`probe.example.net`): set `NETPASSPORT_PROBE_URL=probe.example.net` (or `--probe probe.example.net`).
+- App host (`app.example.net`): set `NETPASSPORT_API_URL=https://app.example.net` (or `--api https://app.example.net`).
+
+The client fetches probe ports and the expected TLS certificate fingerprint
+from the API's `/v1/probe/config` endpoint over verified HTTPS (never trusting
+a fingerprint read over plain HTTP). If that fetch fails or TLS verification
+fails, the `tls_interception` check returns `skip: cannot verify`.
 
 The scan runs checks concurrently within a 60-second budget, including
 probe discovery. Report values contain measurements and statuses. The CLI
@@ -30,7 +44,7 @@ MAC addresses in the scan report.
 | M3 ASN | Gets ASN number, name, and registry country from the configured probe. Uses `unknown` when the lookup is unavailable. See [privacy details](PRIVACY.md). |
 | M4 TCP and UDP | Times TCP handshakes and validates echoed bytes on the advertised listeners. A TCP handshake of 300 ms or longer sets a possible retransmit hint based on elapsed time. |
 | M5 QUIC and STUN | Checks QUIC Version Negotiation on UDP 443 and a STUN Binding response on UDP 3478. The STUN report includes the mapped address family only. |
-| M5 TLS | Compares the probe TLS certificate against the SHA-256 pin shipped with the client. |
+| M5 TLS | Compares the probe TLS certificate against the SHA-256 fingerprint fetched from the API (`/v1/probe/config`) over verified HTTPS (or returns `skip: cannot verify` if unavailable). |
 | M5 DNS | Compares the probe's A and AAAA answers to the advertised fixtures and checks an unregistered name for NXDOMAIN. |
 
 UDP quality warns at 150 ms median latency, 30 ms jitter, or 2% loss. It

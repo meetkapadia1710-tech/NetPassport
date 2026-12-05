@@ -1,38 +1,21 @@
-x-production-backend: &production-backend
-  NETPASSPORT_DATABASE_URL: postgresql+psycopg://netpassport:${NETPASSPORT_POSTGRES_PASSWORD:?Set the Postgres password}@postgres:5432/netpassport
-  NETPASSPORT_REDIS_URL: redis://:${NETPASSPORT_REDIS_PASSWORD:?Set the Redis password}@redis:6379/0
-  NETPASSPORT_RATE_SECRET: ${NETPASSPORT_RATE_SECRET:?Set the rate-limit secret}
-  NETPASSPORT_PROBE_URL: http://probe:8000
-
 services:
   postgres:
-    restart: unless-stopped
-    ports: !reset []
-    environment:
-      POSTGRES_PASSWORD: ${NETPASSPORT_POSTGRES_PASSWORD:?Set the Postgres password}
+    profiles: ["app"]
 
   redis:
-    restart: unless-stopped
-    ports: !reset []
-    environment:
-      REDISCLI_AUTH: ${NETPASSPORT_REDIS_PASSWORD:?Set the Redis password}
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${NETPASSPORT_REDIS_PASSWORD}"]
+    profiles: ["app"]
 
   migrate:
-    restart: "no"
-    environment: *production-backend
+    profiles: ["app"]
 
   api:
-    restart: unless-stopped
-    environment: *production-backend
-    ports: !override ["127.0.0.1:18001:8000"]
+    profiles: ["app"]
 
   worker:
-    restart: unless-stopped
-    environment: *production-backend
+    profiles: ["app"]
 
   web:
-    restart: unless-stopped
+    profiles: ["app"]
 
   probe:
     restart: unless-stopped

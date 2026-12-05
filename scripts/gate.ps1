@@ -47,6 +47,7 @@ try {
     }
 
     $steps = @(
+        @{ Name = 'Secret scan'; Command = $python; Arguments = @('scripts/scan_secrets.py') }
         @{ Name = 'Ruff'; Command = $python; Arguments = @('-m', 'ruff', 'check', '.') }
         @{ Name = 'mypy (strict)'; Command = $python; Arguments = @('-m', 'mypy', '.') }
         @{ Name = 'Unit tests'; Command = $python; Arguments = @('-m', 'pytest', '-m', 'unit') + $testPaths }

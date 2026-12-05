@@ -1,0 +1,129 @@
+x-app-environment: &app-environment
+  NETPASSPORT_DATABASE_URL: postgresql+psycopg://netpassport:${NETPASSPORT_POSTGRES_PASSWORD:?Set the Postgres password}@postgres:5432/netpassport
+  NETPASSPORT_REDIS_URL: redis://:${NETPASSPORT_REDIS_PASSWORD:?Set the Redis password}@redis:6379/0
+  NETPASSPORT_PROBE_URL: ${NETPASSPORT_PROBE_URL:?Set the probe configuration URL}
+  NETPASSPORT_RATE_SECRET: ${NETPASSPORT_RATE_SECRET:?Set the rate-limit secret}
+  NETPASSPORT_RATE_LIMIT: ${NETPASSPORT_RATE_LIMIT:-120}
+  NETPASSPORT_CORS_ORIGINS: ${NETPASSPORT_CORS_ORIGINS:-}
+
+x-app-backend: &app-backend
+  image: netpassport-server:local
+  pull_policy: never
+  environment: *app-environment
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: netpassport
+      POSTGRES_USER: netpassport
+      POSTGRES_PASSWORD: ${NETPASSPORT_POSTGRES_PASSWORD:?Set the Postgres password}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "netpassport", "-d", "netpassport"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${NETPASSPORT_REDIS_PASSWORD:?Set the Redis password}
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${NETPASSPORT_REDIS_PASSWORD}"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    volumes:
+      - redis-data:/data
+
+  migrate:
+    <<: *app-backend
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    restart: "no"
+    command: ["python", "-m", "alembic", "-c", "/app/server/alembic.ini", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app-backend
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  worker:
+    <<: *app-backend
+    restart: unless-stopped
+    environment:
+      <<: *app-environment
+      NETPASSPORT_WORKER_HEARTBEAT: /tmp/netpassport-worker-heartbeat
+    command: ["python", "-m", "netpassport_server.worker"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "netpassport_server.worker_health"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  web:
+    build: ./web
+    image: netpassport-web:local
+    restart: unless-stopped
+    environment:
+      NETPASSPORT_API_ORIGIN: http://api:8000
+      NETPASSPORT_APP_HOST: ${NETPASSPORT_APP_HOST:?Set the public app hostname}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:5173/').then(response => { if (!response.ok) process.exit(1) }).catch(() => process.exit(1))"
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      NETPASSPORT_APP_HOST: ${NETPASSPORT_APP_HOST:?Set the public app hostname}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  redis-data:
+  caddy-data:
+  caddy-config:

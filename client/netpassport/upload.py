@@ -9,14 +9,23 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from time import sleep
 from typing import Literal
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import JsonValue
 
 from netpassport.history import PendingUpload
 from netpassport.models import ScanReport
-from netpassport.transport import ProbeTarget, request
+from netpassport.transport import (
+    DEFAULT_API as DEFAULT_API,
+)
+from netpassport.transport import (
+    ProbeTarget,
+    request,
+)
+from netpassport.transport import (
+    api_base as api_base,
+)
 from netpassport.upload_preview import build_asn_upload_payload
 from netpassport.upload_schema import (
     MAX_SCAN_BYTES,
@@ -29,7 +38,6 @@ from netpassport.upload_schema import (
 from netpassport.windows import run_command
 
 BACKOFF = (0.25, 0.5, 1.0)
-DEFAULT_API = "http://127.0.0.1:8000"
 SLUG = re.compile(r"[A-Za-z0-9_-]{16}")
 MAX_RESPONSE = 16_384
 SHARED_KEY = re.compile(r"[0-9a-f]{64}")
@@ -146,33 +154,6 @@ def build_upload_payload(
         label=label,
         checks=checks,
     )
-
-
-def api_base(value: str) -> str:
-    try:
-        address = urlsplit(value.strip())
-        if (
-            address.scheme not in {"http", "https"}
-            or not address.hostname
-            or address.username is not None
-            or address.password is not None
-            or address.query
-            or address.fragment
-            or not re.fullmatch(r"(?:/[A-Za-z0-9_~.-]+)*/?", address.path)
-            or any(part in {".", ".."} for part in address.path.split("/"))
-            or any(ord(character) < 33 for character in value.strip())
-        ):
-            raise ValueError
-        port = address.port
-        if port == 0:
-            raise ValueError
-        host = ProbeTarget.from_host(address.hostname, port).host
-        netloc = f"[{host}]" if ":" in host else host
-        if port is not None and port != (443 if address.scheme == "https" else 80):
-            netloc = f"{netloc}:{port}"
-        return urlunsplit((address.scheme, netloc, address.path.rstrip("/"), "", ""))
-    except ValueError:
-        raise ValueError("Enter an HTTP or HTTPS API base URL.") from None
 
 
 @dataclass(frozen=True)

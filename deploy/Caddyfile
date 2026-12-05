@@ -1,0 +1,17 @@
+{$NETPASSPORT_APP_HOST} {
+	handle /v1/* {
+		reverse_proxy api:8000
+	}
+
+	handle /healthz {
+		reverse_proxy api:8000
+	}
+
+	handle /livez {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		reverse_proxy web:5173
+	}
+}

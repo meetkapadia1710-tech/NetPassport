@@ -5,7 +5,6 @@ import pytest
 from netpassport.app_wire import RecordType
 from netpassport.m4 import TcpCheck, UdpEchoCheck
 from netpassport.m5 import (
-    PINNED_FINGERPRINT,
     ProbeDnsCheck,
     QuicCheck,
     StunCheck,
@@ -15,7 +14,7 @@ from netpassport.m5 import (
 from netpassport.runner import Check
 from netpassport.transport import ProbeSettings
 from probe import dns
-from probe.service import CERT, fingerprint
+from probe.service import CERT, WRONG_CERT, fingerprint
 
 pytestmark = pytest.mark.unit
 HOST = "127.0.0.1"
@@ -79,8 +78,26 @@ def test_datagram_timeout_reason(check: Check) -> None:
     assert result.value == {"reason": "timeout"}
 
 
-def test_tls_pin_matches_fixed_probe_certificate() -> None:
-    assert PINNED_FINGERPRINT == fingerprint(CERT)
+def test_tls_check_verifies_expected_fingerprint_and_skips_when_missing() -> None:
+    expected = fingerprint(CERT)
+
+    async def matching(host: str, port: int) -> str:
+        return expected
+
+    async def mismatched(host: str, port: int) -> str:
+        return fingerprint(WRONG_CERT)
+
+    ok_result = asyncio.run(TlsCheck(HOST, 18443, expected, matching).run())
+    assert ok_result.status == "ok"
+    assert ok_result.value == {"fingerprint_matches": True}
+
+    fail_result = asyncio.run(TlsCheck(HOST, 18443, expected, mismatched).run())
+    assert fail_result.status == "fail"
+    assert fail_result.value == {"reason": "fingerprint_mismatch"}
+
+    skip_result = asyncio.run(TlsCheck(HOST, 18443, None, matching).run())
+    assert skip_result.status == "skip"
+    assert "cannot verify" in (skip_result.error or "")
 
 
 @pytest.mark.parametrize(
@@ -90,7 +107,7 @@ def test_tls_timeout_and_connection_errors(exception: OSError, reason: str) -> N
     async def peer(host: str, port: int) -> str:
         raise exception
 
-    result = asyncio.run(TlsCheck(HOST, 18443, peer).run())
+    result = asyncio.run(TlsCheck(HOST, 18443, fingerprint(CERT), peer).run())
     assert result.status == "fail"
     assert result.value == {"reason": reason}
 

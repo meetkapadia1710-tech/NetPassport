@@ -24,7 +24,6 @@ from netpassport.network_paths import NO_ADDRESS
 from netpassport.runner import Check
 from netpassport.transport import ProbeSettings, exchange_udp, tls_fingerprint
 
-PINNED_FINGERPRINT = "111cbd2f5807fcdab7b85d67f72e152f5fdec2d47b2b2b7f1563b42486d1d9ab"
 TLS_TIMEOUT = 2.5
 DNS_TIMEOUT = 3.0
 Fingerprint = Callable[[str, int], Awaitable[str]]
@@ -66,13 +65,25 @@ class TlsCheck(Check):
     timeout = 5.0
 
     def __init__(
-        self, host: str, port: int | None, fingerprint: Fingerprint = tls_fingerprint
+        self,
+        host: str,
+        port: int | None,
+        expected_fingerprint: str | None = None,
+        fingerprint: Fingerprint = tls_fingerprint,
     ) -> None:
         self.host = host
         self.port = port
+        self.expected_fingerprint = (
+            expected_fingerprint.lower() if expected_fingerprint is not None else None
+        )
         self.fingerprint = fingerprint
 
     async def run(self) -> CheckResult:
+        if self.expected_fingerprint is None:
+            return CheckResult(
+                status="skip",
+                error="skip: cannot verify probe TLS fingerprint without API config.",
+            )
         if self.port is None:
             return CheckResult(
                 status="skip", error="TLS port is not advertised by the probe."
@@ -84,7 +95,7 @@ class TlsCheck(Check):
             return CheckResult(status="fail", value={"reason": "timeout"})
         except (OSError, ValueError):
             return CheckResult(status="fail", value={"reason": "tls_error"})
-        if actual != PINNED_FINGERPRINT:
+        if actual != self.expected_fingerprint:
             return CheckResult(status="fail", value={"reason": "fingerprint_mismatch"})
         return CheckResult(status="ok", value={"fingerprint_matches": True})
 

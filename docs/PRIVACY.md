@@ -62,3 +62,13 @@ probe key to derive a separate key. This opts out of grouping with other
 installations. If the probe key is unavailable, the client uses a
 scan-specific key. A user-entered label is public. Where Windows can read
 the Wi-Fi name, the client checks it against the optional label locally.
+
+## TLS fingerprint verification
+
+The client never trusts a probe certificate fingerprint received over plain HTTP.
+Instead, it fetches `/v1/probe/config` (ports and expected TLS SHA-256
+fingerprint) from the API host over HTTPS with standard certificate
+verification (`NETPASSPORT_API_URL` / `--api`). Plain `http://` probe and API
+URLs are restricted to `localhost` / `127.0.0.1` local development. If the API
+config request fails or fails TLS verification, `tls_interception` reports
+`skip: cannot verify` rather than passing.

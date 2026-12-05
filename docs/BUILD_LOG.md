@@ -300,3 +300,61 @@ initial isolated preflight used a build-only dashboard image with
 `--no-build`; rebuilding the project image resolved that startup issue.
 The full `scripts/gate.ps1 -All` passed on iteration 1, including all 64
 integration cases and the Phase 0–9 smoke stages.
+
+### Two-host public HTTPS deployment and secret scan
+
+Split the public deployment across two hosts because the probe owns TCP
+22, 80, and 443 on the probe VPS (`probe.example.net`). Updated
+`compose.production.yml` to assign non-probe services to the `app` profile so
+only `probe` runs on the probe VPS. Added `docker-compose.app.yml` and
+`deploy/Caddyfile` for the app host (`app.example.net`), keeping Postgres,
+Redis, API, worker, and web private while exposing only Caddy on TCP 80 and
+443 with automatic TLS. Updated `web/vite.config.ts` to allow the configured
+`NETPASSPORT_APP_HOST` in `vite preview` and verified `vite preview` returns
+HTTP 200 with a `Host: app.example.net` header.
+
+Updated `client/netpassport/transport.py` and `client/netpassport/cli.py` so
+`--probe` accepts `http://` URLs as well as hostnames/IPs, reads
+`NETPASSPORT_PROBE_URL`, and defaults to `http://127.0.0.1:18000` alongside
+`--api` / `NETPASSPORT_API_URL` (`http://127.0.0.1:8000`). Updated
+`docs/CLIENT.md` and `docs/DEPLOY.md` for both public hostnames. Extended
+`scripts/verify-deploy.ps1` and `scripts/verify_deploy.py` with `-ApiUrl` /
+`--api-url` to verify `GET /healthz`, `POST /v1/scans`, and
+`GET /v1/reports/<slug>` over verified HTTPS. Expanded `.gitignore` for
+`.env.*`, `*.key`, `*.pem`, `*.p12`, and `*.pfx` (keeping the tracked public
+probe fixture certs), added `scripts/scan_secrets.py`, and wired it into
+`scripts/gate.ps1`.
+
+| Check | Result | Notes |
+| --- | --- | --- |
+| Secret scan (`scripts/scan_secrets.py`) | Pass | Verified `.gitignore` coverage and zero leaked secrets across tracked/non-ignored files |
+| Ruff, strict mypy (80 files), ESLint, TypeScript | Pass | Zero lint or type errors |
+| Python unit (`pytest -m unit`) and Web unit (`vitest`) | Pass | 235 Python unit cases and 6 Vitest cases passed |
+| Live integration (`pytest -m integration`) | Pass | 66 cases passed (with `NO_PROXY=127.0.0.1,localhost` for sandbox loopback proxy exclusion), including probe-only compose, app compose, and HTTPS API verifier checks |
+| Phase 0–8 smoke stages | Pass | Includes 100.00% verdict line coverage (112/112), 4 CLI chaos e2e, Phase 7 upload e2e, and 5 Playwright e2e cases |
+| Phase 9 smoke (`scripts/verify-readme.ps1`) | Blocked by environment | Updated `verify-readme.ps1` for PowerShell 5.1; `docker compose up -d --build` for `web` (`FROM node:24-slim`) failed fetching `https://auth.docker.io/token` (`x509: certificate signed by unknown authority`) because `node:24-slim` is uncached behind the sandbox HTTPS proxy |
+
+### TLS fingerprint trust fix
+
+Removed reliance on a hardcoded probe fingerprint and plain-HTTP probe
+discovery for `tls_interception`. `client/netpassport/transport.py`,
+`client/netpassport/scan.py`, `client/netpassport/m5.py`,
+`client/netpassport/upload.py`, and `client/netpassport/cli.py` now fetch
+`/v1/probe/config` (ports and expected `tls_fingerprint_sha256`) from the API
+(`NETPASSPORT_API_URL` / `--api`) over verified HTTPS, strip any
+`tls_fingerprint_sha256` from loopback plain-HTTP discovery, and return
+`skip: cannot verify` whenever the API config fetch or TLS verification fails.
+Plain `http://` probe and API URLs are rejected for non-loopback hosts and
+allowed only for `localhost` / `127.0.0.1` (`::1`) development. Added unit and
+integration tests for tampered plain-HTTP probe config, chaos `wrong_cert`,
+localhost development, and HTTPS config failures, and updated `docs/DEPLOY.md`,
+`docs/CLIENT.md`, and `docs/PRIVACY.md`.
+
+Pulled `node:24-slim` locally and ran `./scripts/gate.ps1 -All` with
+`NO_PROXY=127.0.0.1,localhost`:
+
+| Iteration / Run | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | None | Pulled `node:24-slim` and ran `./scripts/gate.ps1 -All` after the TLS trust fix | Pass (18/18 checks: Secret scan, Ruff, mypy, 239 Python unit, ESLint, TypeScript, 6 web unit, 69 integration, Phase 0–9 smoke) |
+| 2 (clean `down -v`) | None | Reset Compose volumes with `docker compose down -v` and reran `./scripts/gate.ps1 -All` | Pass (18/18 checks) |
+| 3 (clean `down -v`) | None | Reset Compose volumes with `docker compose down -v` and reran `./scripts/gate.ps1 -All` | Pass (18/18 checks) |

@@ -14,7 +14,7 @@ from netpassport.app_wire import normalize_zone
 from netpassport.history import HistoryStore, PendingUpload, state_path
 from netpassport.models import CheckEntry, ScanReport
 from netpassport.scan import scan_probe
-from netpassport.transport import ProbeTarget
+from netpassport.transport import DEFAULT_PROBE, ProbeTarget
 from netpassport.upload import (
     DEFAULT_API,
     api_base,
@@ -88,7 +88,13 @@ def upload_scan(
 
 @app.command()
 def scan(
-    probe: Annotated[str, typer.Option(help="Hostname or IP address of your probe.")],
+    probe: Annotated[
+        str,
+        typer.Option(
+            envvar="NETPASSPORT_PROBE_URL",
+            help="Probe URL, hostname, or IP address.",
+        ),
+    ] = DEFAULT_PROBE,
     config_port: Annotated[
         int | None, typer.Option(min=1, max=65535, help="HTTP port for your probe.")
     ] = None,
@@ -121,12 +127,10 @@ def scan(
         target = ProbeTarget.from_host(probe, config_port)
     except ValueError as error:
         raise typer.BadParameter(str(error), param_hint="--probe") from None
-    origin = None
-    if upload:
-        try:
-            origin = api_base(api)
-        except ValueError as error:
-            raise typer.BadParameter(str(error), param_hint="--api") from None
+    try:
+        origin = api_base(api)
+    except ValueError as error:
+        raise typer.BadParameter(str(error), param_hint="--api") from None
     if dns_zone is not None:
         try:
             dns_zone = normalize_zone(dns_zone)
@@ -140,7 +144,9 @@ def scan(
         def on_result(result: CheckEntry) -> None:
             progress.update(task, advance=1, description=f"Finished {result.name}")
 
-        report = asyncio.run(scan_probe(target, on_result, dns_zone=dns_zone))
+        report = asyncio.run(
+            scan_probe(target, on_result, dns_zone=dns_zone, api_url=origin)
+        )
     if report.assessment is not None:
         console.print(f"Network score: {report.assessment.score}/100")
         for verdict in report.assessment.verdicts:
@@ -173,7 +179,7 @@ def scan(
     try:
         store = HistoryStore(state_path())
         store.record(report)
-        if origin is not None:
+        if upload:
             upload_scan(report, store, target, origin, label, yes, private_network_key)
     except (OSError, sqlite3.Error):
         typer.echo("Local scan history could not be saved.", err=True)

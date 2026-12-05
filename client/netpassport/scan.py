@@ -21,7 +21,14 @@ from netpassport.m5 import (
 )
 from netpassport.models import ScanReport, utc_now
 from netpassport.runner import SCAN_BUDGET, Check, OnResult, run_scan
-from netpassport.transport import ProbeSettings, ProbeTarget, discover
+from netpassport.transport import (
+    DEFAULT_API,
+    ProbeSettings,
+    ProbeTarget,
+    api_base,
+    discover,
+    fetch_api_probe_config,
+)
 from netpassport.verdict import assess, load_rules
 
 
@@ -30,6 +37,8 @@ def transport_application_checks(
     settings: ProbeSettings | None,
     dns_zone: str | None,
     system_resolver: SystemDns = system_lookup,
+    *,
+    expected_fingerprint: str | None = None,
 ) -> list[Check]:
     host = target.address or target.host
 
@@ -46,7 +55,11 @@ def transport_application_checks(
         StunCheck(host, port(3478, udp=True)),
         ProbeDnsCheck(host, settings),
         SystemDnsCheck(dns_zone, settings, system_resolver),
-        TlsCheck(host, settings.tls_port if settings else None),
+        TlsCheck(
+            host,
+            settings.tls_port if settings else None,
+            expected_fingerprint=expected_fingerprint,
+        ),
     ]
 
 
@@ -55,19 +68,34 @@ async def scan_probe(
     on_result: OnResult | None = None,
     *,
     dns_zone: str | None = None,
+    api_url: str | None = DEFAULT_API,
 ) -> ScanReport:
     loop = asyncio.get_running_loop()
     started = loop.time()
     created_at = utc_now()
-    discovery = await discover(target)
+    api_settings = (
+        await fetch_api_probe_config(api_base(api_url))
+        if api_url is not None
+        else None
+    )
+    expected_fingerprint = (
+        api_settings.trusted_fingerprint() if api_settings is not None else None
+    )
     udp_port = None
     udp_host = target.host
-    settings = None
-    if discovery is not None:
-        settings, udp_host = discovery
-        target = replace(target, address=udp_host)
-        if settings.udp_ports:
-            udp_port = settings.udp_ports[-1]
+    settings = api_settings
+    if target.is_loopback:
+        discovery = await discover(target)
+        if discovery is not None:
+            local_settings, udp_host = discovery
+            target = replace(target, address=udp_host)
+            if settings is None or (
+                local_settings.http_port is not None
+                and settings.http_port != target.port
+            ):
+                settings = local_settings
+    if settings is not None and settings.udp_ports:
+        udp_port = settings.udp_ports[-1]
     report = await run_scan(
         [
             UdpQualityCheck(udp_host, udp_port),
@@ -81,7 +109,9 @@ async def scan_probe(
             TracerouteCheck(target),
             AsnCheck(target),
             # TODO: NAT type.
-            *transport_application_checks(target, settings, dns_zone),
+            *transport_application_checks(
+                target, settings, dns_zone, expected_fingerprint=expected_fingerprint
+            ),
         ],
         budget=max(0, SCAN_BUDGET - (loop.time() - started)),
         on_result=on_result,

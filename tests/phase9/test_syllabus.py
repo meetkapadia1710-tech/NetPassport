@@ -23,6 +23,7 @@ def test_syllabus_matches_checks_registered_by_the_scanner(
         registered.update((check.name, check.module) for check in checks)
         return ScanReport(duration_ms=0, checks=[])
 
+    monkeypatch.setattr(scan, "fetch_api_probe_config", AsyncMock(return_value=None))
     monkeypatch.setattr(scan, "discover", AsyncMock(return_value=None))
     monkeypatch.setattr(scan, "run_scan", capture)
     asyncio.run(scan.scan_probe(ProbeTarget.from_host("localhost", None)))
