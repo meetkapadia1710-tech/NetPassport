@@ -280,3 +280,23 @@ deliberately killed by the recovery test cannot flush its own coverage data.
 Branch-only coverage below 70% remains in the migration environment (50%),
 the Redis queue (30%), the scan store (67.86%), and worker health (50%).
 The full `scripts/gate.ps1 -All` passed on the first follow-up run.
+
+### Public VPS deployment review
+
+Added a production Compose override with explicit probe binds, private
+Postgres and Redis, Redis authentication, loopback API and dashboard ports,
+restart policies, and required environment secrets and shared probe salt.
+The VPS guide now covers authenticating on a temporary SSH 2222 listener
+before switching the primary daemon, source-restricted cloud firewall rules,
+and diagnosing an inbound provider-side TCP 25 block.
+
+Three deployment integration cases passed. They verified the rendered
+production bindings and restart policies, all local TCP and UDP probe
+listeners plus DNS, and rejection of the wrong TLS fingerprint. An isolated
+production Compose project also started healthy with fresh volumes and host
+publishing disabled for the test. All 15 verifier rows passed from the API
+container, including the production port layout and TLS fingerprint. The
+initial isolated preflight used a build-only dashboard image with
+`--no-build`; rebuilding the project image resolved that startup issue.
+The full `scripts/gate.ps1 -All` passed on iteration 1, including all 64
+integration cases and the Phase 0–9 smoke stages.

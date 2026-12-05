@@ -1,0 +1,58 @@
+x-production-backend: &production-backend
+  NETPASSPORT_DATABASE_URL: postgresql+psycopg://netpassport:${NETPASSPORT_POSTGRES_PASSWORD:?Set the Postgres password}@postgres:5432/netpassport
+  NETPASSPORT_REDIS_URL: redis://:${NETPASSPORT_REDIS_PASSWORD:?Set the Redis password}@redis:6379/0
+  NETPASSPORT_RATE_SECRET: ${NETPASSPORT_RATE_SECRET:?Set the rate-limit secret}
+  NETPASSPORT_PROBE_URL: http://probe:8000
+
+services:
+  postgres:
+    restart: unless-stopped
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${NETPASSPORT_POSTGRES_PASSWORD:?Set the Postgres password}
+
+  redis:
+    restart: unless-stopped
+    ports: !reset []
+    environment:
+      REDISCLI_AUTH: ${NETPASSPORT_REDIS_PASSWORD:?Set the Redis password}
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${NETPASSPORT_REDIS_PASSWORD}"]
+
+  migrate:
+    restart: "no"
+    environment: *production-backend
+
+  api:
+    restart: unless-stopped
+    environment: *production-backend
+    ports: !override ["127.0.0.1:18001:8000"]
+
+  worker:
+    restart: unless-stopped
+    environment: *production-backend
+
+  web:
+    restart: unless-stopped
+
+  probe:
+    restart: unless-stopped
+    environment:
+      PROBE_PORT_OFFSET: "0"
+      NETPASSPORT_NETWORK_SALT: ${NETPASSPORT_NETWORK_SALT:?Set the shared deployment salt}
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    ports: !override
+      - "${NETPASSPORT_PROBE_BIND:?Set the VPS IPv4 interface}:22:22"
+      - "${NETPASSPORT_PROBE_BIND}:25:25"
+      - "${NETPASSPORT_PROBE_BIND}:80:80"
+      - "${NETPASSPORT_PROBE_BIND}:443:443"
+      - "${NETPASSPORT_PROBE_BIND}:465:465"
+      - "${NETPASSPORT_PROBE_BIND}:587:587"
+      - "${NETPASSPORT_PROBE_BIND}:993:993"
+      - "${NETPASSPORT_PROBE_BIND}:8080:8080"
+      - "${NETPASSPORT_PROBE_BIND}:53:53/udp"
+      - "${NETPASSPORT_PROBE_BIND}:443:443/udp"
+      - "${NETPASSPORT_PROBE_BIND}:3478:3478/udp"
+      - "${NETPASSPORT_PROBE_BIND}:5000:5000/udp"
+      - "${NETPASSPORT_PROBE_BIND}:8000:8000"
+      - "${NETPASSPORT_PROBE_BIND}:8443:8443"
