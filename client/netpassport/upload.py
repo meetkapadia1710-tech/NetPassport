@@ -112,7 +112,9 @@ def sanitized_hops(value: JsonValue) -> JsonValue:
     hops: list[JsonValue] = []
     for hop in value[:30]:
         if isinstance(hop, dict):
-            sanitized = {key: hop[key] for key in ("hop", "rtt_ms") if key in hop}
+            sanitized: dict[str, JsonValue] = {
+                key: hop[key] for key in ("hop", "rtt_ms") if key in hop
+            }
             if valid_hop(sanitized):
                 hops.append(sanitized)
     return hops

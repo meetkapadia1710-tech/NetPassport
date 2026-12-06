@@ -429,3 +429,19 @@ Fixed two inconsistencies in `client/netpassport/m3.py` and
 | Iteration | Failure | Change | Result |
 | --- | --- | --- | --- |
 | 1 | None | Fixed `IPReachabilityCheck` Windows route and `localhost` handling, updated `SystemDnsCheck` skip message, added unit/integration tests and DNS test zone docs, then ran `./scripts/gate.ps1 -All` | Pass (18/18 checks: Secret scan, Ruff, mypy, 258 Python unit, ESLint, TypeScript, 6 web unit, 71 integration, Phase 0–9 smoke) |
+
+### Linux CI (`ubuntu-latest`) mypy and `OSError.winerror` compatibility fix
+
+Reproduced two `ubuntu-latest` CI failures inside a Linux Python 3.12
+container:
+1. Strict `mypy` on Linux flagged `sockaddr[0]` (`str | int`) in
+   `client/netpassport/network_paths.py` and the `sanitized` dict literal type
+   in `client/netpassport/upload.py`.
+2. `test_ipv6_skips_on_windows_network_unreachable_winerror` passed `1231` as
+   the 4th positional argument to `OSError(...)`, which does not populate
+   `.winerror` on POSIX.
+
+Narrowed `sockaddr[0]` with `isinstance(host, str)`, annotated `sanitized:
+dict[str, JsonValue]`, and used `setattr(error, "winerror", 1231)` in the test.
+Verified Ruff, strict mypy (80 files), and 257 unit tests inside the Linux
+container, and passed all 18 checks of `./scripts/gate.ps1 -All` on Windows.

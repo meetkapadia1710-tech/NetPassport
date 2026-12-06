@@ -149,7 +149,8 @@ async def probe_address(
         raise
     for _, _, _, _, sockaddr in resolved:
         host = sockaddr[0]
-        if len(sockaddr) == 4 and sockaddr[3]:
-            return f"{host}%{sockaddr[3]}"
-        return host
+        if isinstance(host, str):
+            if len(sockaddr) == 4 and sockaddr[3]:
+                return f"{host}%{sockaddr[3]}"
+            return host
     return None

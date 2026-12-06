@@ -113,9 +113,9 @@ def test_ipv6_skips_on_windows_network_unreachable_winerror(
         family: socket.AddressFamily,
         happy_eyeballs_delay: float,
     ) -> None:
-        raise OSError(
-            errno.EINVAL, "The network location cannot be reached", None, 1231
-        )
+        error = OSError(errno.EINVAL, "The network location cannot be reached")
+        setattr(error, "winerror", 1231)
+        raise error
 
     monkeypatch.setattr(socket, "has_ipv6", True)
     monkeypatch.setattr(asyncio, "open_connection", no_ipv6_network)
