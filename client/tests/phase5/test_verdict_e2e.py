@@ -33,7 +33,7 @@ def verdict_probe(request: pytest.FixtureRequest) -> Iterator[int]:
         compose(
             "up", "-d", "--wait", "--wait-timeout", "30", "probe-verdict", timeout=45
         )
-        yield 48000
+        yield 30000
     finally:
         compose("rm", "--stop", "--force", "probe-verdict", timeout=15)
 

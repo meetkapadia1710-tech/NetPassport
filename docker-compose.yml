@@ -168,42 +168,44 @@ services:
       - "127.0.0.1:28000:28000"
       - "127.0.0.1:28443:28443"
 
+  # Published ports stay below 32768. Linux hands out higher ones for temporary
+  # connections, so another program could already hold one of them.
   probe-quality:
     <<: *probe
     profiles: ["test"]
     environment:
       PROBE_HOST: 0.0.0.0
-      PROBE_PORT_OFFSET: "30000"
+      PROBE_PORT_OFFSET: "21000"
       PROBE_NETWORK_SALT_FILE: /var/lib/netpassport/network-salt
       NETPASSPORT_NETWORK_SALT: ${NETPASSPORT_NETWORK_SALT:-}
       PROBE_CHAOS: ${PROBE_QUALITY_CHAOS:-}
     ports:
-      - "127.0.0.1:38000:38000"
-      - "127.0.0.1:35000:35000/udp"
+      - "127.0.0.1:29000:29000"
+      - "127.0.0.1:26000:26000/udp"
 
   probe-verdict:
     <<: *probe
     profiles: ["test"]
     environment:
       PROBE_HOST: 0.0.0.0
-      PROBE_PORT_OFFSET: "40000"
+      PROBE_PORT_OFFSET: "22000"
       PROBE_NETWORK_SALT_FILE: /var/lib/netpassport/network-salt
       NETPASSPORT_NETWORK_SALT: ${NETPASSPORT_NETWORK_SALT:-}
       PROBE_CHAOS: ${PROBE_VERDICT_CHAOS:-}
     ports:
-      - "127.0.0.1:40022:40022"
-      - "127.0.0.1:40025:40025"
-      - "127.0.0.1:40080:40080"
-      - "127.0.0.1:40443:40443"
-      - "127.0.0.1:40465:40465"
-      - "127.0.0.1:40587:40587"
-      - "127.0.0.1:40993:40993"
-      - "127.0.0.1:40053:40053/udp"
-      - "127.0.0.1:40443:40443/udp"
-      - "127.0.0.1:43478:43478/udp"
-      - "127.0.0.1:45000:45000/udp"
-      - "127.0.0.1:48000:48000"
-      - "127.0.0.1:48443:48443"
+      - "127.0.0.1:22022:22022"
+      - "127.0.0.1:22025:22025"
+      - "127.0.0.1:22080:22080"
+      - "127.0.0.1:22443:22443"
+      - "127.0.0.1:22465:22465"
+      - "127.0.0.1:22587:22587"
+      - "127.0.0.1:22993:22993"
+      - "127.0.0.1:22053:22053/udp"
+      - "127.0.0.1:22443:22443/udp"
+      - "127.0.0.1:25478:25478/udp"
+      - "127.0.0.1:27000:27000/udp"
+      - "127.0.0.1:30000:30000"
+      - "127.0.0.1:30443:30443"
 
 volumes:
   postgres-data:

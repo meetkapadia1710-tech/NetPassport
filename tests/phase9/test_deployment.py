@@ -2,6 +2,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -75,6 +76,17 @@ def tls_proxy(target_port: int) -> Iterator[int]:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+@pytest.mark.unit
+def test_local_ports_avoid_the_range_used_for_temporary_connections() -> None:
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    published = re.findall(r'- "127\.0\.0\.1:(\d+):\d+(/udp)?"', compose)
+    assert len(published) == compose.count('- "127.0.0.1:') > 0
+    assert len(set(published)) == len(published)
+    # Linux starts at 32768 and Windows at 49152. A port in that range can already
+    # be taken when a test container starts.
+    assert max(int(port) for port, _ in published) < 32768
 
 
 @pytest.mark.unit
