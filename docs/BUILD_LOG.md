@@ -445,3 +445,88 @@ Narrowed `sockaddr[0]` with `isinstance(host, str)`, annotated `sanitized:
 dict[str, JsonValue]`, and used `setattr(error, "winerror", 1231)` in the test.
 Verified Ruff, strict mypy (80 files), and 257 unit tests inside the Linux
 container, and passed all 18 checks of `./scripts/gate.ps1 -All` on Windows.
+
+### Worker stall, false verdict, and UDP loop fixes
+
+Fixed five problems found in a full project review (pull request 1, `a7d6c5d`):
+
+- **Worker stall:** a scan dated near year 9999 left Python's date range once
+  converted to UTC, so its row could not be read and the worker never reached
+  its queue. `ScanUpload` now accepts dates from 2000 to 2099 only. The worker
+  no longer loads that column, so an existing bad row is dead-lettered as
+  `invalid_payload`, and a failing outbox pass no longer blocks queued jobs.
+- **Remote probe ports:** `--probe` for a remote host without `--api` used the
+  local API's ports and made a healthy network look blocked. A remote probe now
+  requires `--api` or `NETPASSPORT_API_URL`, and the scan stops with
+  `ProbeMismatch` if that API describes a probe on another HTTP port.
+- **Path MTU:** pings that time out are tried up to three times. If ping gets no
+  answer at all, a completed `upload_throughput` check satisfies the `web` rule.
+  It never overrides an MTU problem that ping measured, and score weights are
+  unchanged. In a simulation with 2% ping loss, false `risky` results for `web`
+  fell from 5.8% to 0.0%.
+- **UDP echo loop:** a forged source port could make two echo ports answer each
+  other without end (14,950 packets in 0.5 seconds from one datagram). The probe
+  now ignores datagrams from source ports below 1024 or matching its own UDP
+  ports, except DNS questions.
+- **UDP quality:** the check now runs alone before the others, so the 128 KiB
+  upload cannot distort latency and jitter.
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | None | Made the five fixes and added a regression test for each. The new worker test times out on the old code against live Postgres | Pass locally: secret scan, Ruff, mypy (82 files), 296 Python unit, ESLint, TypeScript, 6 web unit, 72 integration, 5 CLI e2e, 5 Playwright, Phase 0–4, 6 and 9 smoke; verdict coverage 100.00% at 131/131 lines |
+| 2 | None | Ran `./scripts/gate.ps1 -All` in CI | Pass (2/2 runs) |
+
+Not tested on a real network that blocks ping or on a slow uplink.
+
+### Report deletion, lost-job recovery, and probe certificate pin
+
+Fixed the smaller issues from the same review (pull request 2, `79c0d03`):
+
+- **Deletion:** added `netpassport delete <scan-id>` and
+  `DELETE /v1/scans/{scan_id}`. Each upload carries `delete_key`, a SHA-256 hash
+  of a secret derived from the installation salt and the scan ID, so a public
+  report link cannot delete a report. Deleting also removes the scan's share of
+  the crowd counts, and the network once its last scan is gone. Documented
+  retention in `docs/PRIVACY.md`.
+- **Network names:** a network takes the label most of its scans use instead of
+  the first one uploaded. The oldest label wins a tie.
+- **Redis data loss:** at startup and every 30 seconds, the worker requeues scans
+  that were published over a minute ago and never finished, if the stream is
+  empty.
+- **Probe certificate pin:** the API compares the probe's advertised certificate
+  with `NETPASSPORT_PROBE_FINGERPRINT` and answers `/v1/probe/config` with 503
+  if they differ. `docker-compose.app.yml` requires the setting.
+- **Windows CI:** added a `windows` job that runs mypy and the unit tests.
+- **Demo checklist:** explained that the printed report link opens JSON and how
+  to get the visual report.
+
+Older servers reject `delete_key`, so the server must be updated before clients.
+Reports uploaded earlier have no delete key and cannot be removed this way.
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | Two worker unit tests reached a mocked database through the new recovery pass | Replaced `ScanQueue.is_empty()` with `has_jobs()`, which left the existing tests unchanged | Pass locally: secret scan, Ruff, mypy (82 files), 306 Python unit, ESLint, TypeScript, 6 web unit, 79 integration, 5 CLI e2e, 5 Playwright, Phase 0–4, 6 and 9 smoke; verdict coverage 100.00% |
+| 2 | None | Ran `./scripts/gate.ps1 -All` and the new `windows` job in CI | Pass (2/2 runs of each) |
+
+Not tested on a real two-host deployment.
+
+### Test container port clash in CI
+
+CI on `main` failed once after pull request 1 was merged, in the Phase 5 smoke:
+`probe-verdict` could not bind port 40080 because it was already in use. An
+earlier run had failed the same way on port 40022. Linux hands out ports from
+32768 for temporary connections, and `probe-quality` and `probe-verdict`
+published ports between 35000 and 48443. Which program held the ports was not
+identified.
+
+Changed the port offsets in `docker-compose.yml` from 30000 and 40000 to 21000
+and 22000, so the containers publish ports between 22022 and 30443. Added a unit
+test that keeps every local port below 32768 and unique (pull request 3,
+`968a796`).
+
+| Iteration | Failure | Change | Result |
+| --- | --- | --- | --- |
+| 1 | None | Moved the ports and added the unit test, which fails on the old ports | Pass locally: secret scan, Ruff, mypy (82 files), 307 Python unit, 60 integration, Phase 2 and 5 smoke, Phase 7 e2e |
+| 2 | None | Ran `./scripts/gate.ps1 -All` and the `windows` job in CI, on the pull request and on `main` after merging | Pass (3/3 runs of each) |
+
+The clash was random, so passing runs do not prove that it is gone.
