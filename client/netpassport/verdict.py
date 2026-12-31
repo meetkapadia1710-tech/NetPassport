@@ -11,6 +11,7 @@ from netpassport.models import AppId, AppVerdict, Assessment, CheckEntry, Status
 APP_IDS = {"git_ssh", "email", "video_call", "exam_portal", "web"}
 STATUS_RANK: dict[Status, int] = {"fail": 0, "skip": 1, "warn": 2, "ok": 3}
 SCORE_CREDIT: dict[Status, int] = {"fail": 0, "skip": 0, "warn": 1, "ok": 2}
+UNANSWERED_PING = {"timeout", "unreachable", "unrecognized_output"}
 Evidence = Mapping[str, Sequence[CheckEntry]]
 Failure = Literal["risky", "blocked"]
 CheckName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$")]
@@ -20,6 +21,13 @@ class RuleModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
 
+class Fallback(RuleModel):
+    """Evidence that can stand in for a requirement nothing could measure."""
+
+    checks: tuple[str, ...] = Field(min_length=1)
+    ok_reason: str = Field(min_length=1)
+
+
 class Requirement(RuleModel):
     checks: tuple[str, ...] = Field(min_length=1)
     label: str = Field(min_length=1)
@@ -27,6 +35,7 @@ class Requirement(RuleModel):
     skipped_reason: str | None = Field(default=None, min_length=1)
     on_fail: Failure = "blocked"
     optional: bool = False
+    fallback: Fallback | None = None
 
 
 class AppRule(RuleModel):
@@ -80,6 +89,8 @@ def mtu_status(entry: CheckEntry, minimum: int) -> Status:
     lower = entry.value.get("confirmed_payload_bytes")
     if type(lower) is int and lower >= 0 and lower + 28 >= minimum:
         return "ok"
+    if lower is None and entry.value.get("ping_state") in UNANSWERED_PING:
+        return "skip"
     return "warn"
 
 
@@ -104,11 +115,23 @@ def evidence_status(checks: Evidence, selector: str, minimum_mtu: int) -> Status
 
 def app_verdict(rule: AppRule, checks: Evidence, minimum_mtu: int) -> AppVerdict:
     risky_reason: str | None = None
+    ok_reason = rule.ok_reason
     for requirement in rule.requirements:
         states = {
             evidence_status(checks, name, minimum_mtu) for name in requirement.checks
         }
         if "ok" in states or (requirement.optional and states == {"skip"}):
+            continue
+        fallback = requirement.fallback
+        if (
+            fallback is not None
+            and states == {"skip"}
+            and any(
+                evidence_status(checks, name, minimum_mtu) == "ok"
+                for name in fallback.checks
+            )
+        ):
+            ok_reason = fallback.ok_reason
             continue
         if states == {"fail"}:
             reason = requirement.failed_reason
@@ -129,9 +152,7 @@ def app_verdict(rule: AppRule, checks: Evidence, minimum_mtu: int) -> AppVerdict
         return AppVerdict(
             app=rule.app, label=rule.label, status="risky", reason=risky_reason
         )
-    return AppVerdict(
-        app=rule.app, label=rule.label, status="ok", reason=rule.ok_reason
-    )
+    return AppVerdict(app=rule.app, label=rule.label, status="ok", reason=ok_reason)
 
 
 def weighted_score(checks: Evidence, rules: RuleSet) -> int:

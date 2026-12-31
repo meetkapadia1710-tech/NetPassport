@@ -114,3 +114,56 @@ def test_checks_can_run_concurrently() -> None:
         )
 
     assert [item.status for item in asyncio.run(exercise()).checks] == ["ok", "ok"]
+
+
+def test_exclusive_checks_run_first_and_never_overlap_other_checks() -> None:
+    running: set[str] = set()
+    overlaps: dict[str, set[str]] = {}
+    order: list[str] = []
+
+    def tracked(name: str, *, exclusive: bool = False) -> StubCheck:
+        async def action() -> CheckResult:
+            order.append(name)
+            running.add(name)
+            for other in running:
+                overlaps.setdefault(other, set()).update(running - {other})
+            await asyncio.sleep(0.01)
+            running.remove(name)
+            return CheckResult(status="ok")
+
+        check = StubCheck(name, action)
+        check.exclusive = exclusive
+        return check
+
+    report = asyncio.run(
+        run_scan(
+            [
+                tracked("one"),
+                tracked("quiet-a", exclusive=True),
+                tracked("two"),
+                tracked("quiet-b", exclusive=True),
+            ]
+        )
+    )
+    assert order == ["quiet-a", "quiet-b", "one", "two"]
+    assert overlaps == {
+        "quiet-a": set(),
+        "quiet-b": set(),
+        "one": {"two"},
+        "two": {"one"},
+    }
+    assert [item.name for item in report.checks] == ["one", "quiet-a", "two", "quiet-b"]
+
+
+def test_a_failing_exclusive_check_still_releases_the_others() -> None:
+    async def hangs() -> CheckResult:
+        await asyncio.Event().wait()
+        return CheckResult(status="ok")
+
+    quiet = StubCheck("quiet", hangs, 0.02)
+    quiet.exclusive = True
+    report = asyncio.run(run_scan([quiet, StubCheck("good", succeeds)], budget=1))
+    assert [(item.status, item.error) for item in report.checks] == [
+        ("fail", "Check timed out."),
+        ("ok", None),
+    ]

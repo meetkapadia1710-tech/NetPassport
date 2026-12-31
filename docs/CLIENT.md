@@ -21,13 +21,18 @@ For a public two-host deployment, configure the two public hostnames separately:
 - Probe VPS (`probe.example.net`): set `NETPASSPORT_PROBE_URL=probe.example.net` (or `--probe probe.example.net`).
 - App host (`app.example.net`): set `NETPASSPORT_API_URL=https://app.example.net` (or `--api https://app.example.net`).
 
+A remote probe needs both settings. The client stops before scanning if no API
+is set for it, or if the API describes a probe on a different HTTP port, because
+another probe's ports would make a healthy network look blocked.
+
 The client fetches probe ports and the expected TLS certificate fingerprint
 from the API's `/v1/probe/config` endpoint over verified HTTPS (never trusting
 a fingerprint read over plain HTTP). If that fetch fails or TLS verification
 fails, the `tls_interception` check returns `skip: cannot verify`.
 
-The scan runs checks concurrently within a 60-second budget, including
-probe discovery. Report values contain measurements and statuses. The CLI
+The scan measures UDP quality first, on its own, so the other checks cannot add
+latency or jitter to it. The remaining checks run concurrently. The 60-second
+budget covers the whole scan, including probe discovery. Report values contain measurements and statuses. The CLI
 does not upload the scan. It does not retain gateway addresses, SSIDs, or
 MAC addresses in the scan report.
 
@@ -39,7 +44,7 @@ MAC addresses in the scan report.
 | M2 captive portal | Expects an empty HTTP 204 response with `X-NetPassport-Probe: captive-v1`. An unexpected response can indicate a portal. Requests go to the configured probe without following redirects. |
 | M2 Wi-Fi | Reads the band, channel, and signal when Windows reports a connected WLAN interface. Ethernet, disconnected Wi-Fi, and unavailable location permission yield a skipped check. |
 | M3 IPv4 and IPv6 | Tests TCP connectivity to the configured probe's HTTP port for each address family. An unavailable address family yields a skipped check. |
-| M3 path MTU | Uses Windows DF ping over IPv4. When replies and fragmentation messages bracket the limit, the likely MTU is the largest successful ping payload plus 28 bytes for IPv4 and ICMP headers. Timeouts or the Windows payload cap leave a confirmed lower bound. |
+| M3 path MTU | Uses Windows DF ping over IPv4. When replies and fragmentation messages bracket the limit, the likely MTU is the largest successful ping payload plus 28 bytes for IPv4 and ICMP headers. A ping that times out is tried up to three times. Repeated timeouts or the Windows payload cap leave a confirmed lower bound. |
 | M3 traceroute | Uses Windows `tracert -d` to the configured probe. The report keeps hop numbers and round-trip times. Unanswered attempts have a null time, and readings such as `<1 ms` are represented by their midpoint. |
 | M3 ASN | Gets ASN number, name, and registry country from the configured probe. Uses `unknown` when the lookup is unavailable. See [privacy details](PRIVACY.md). |
 | M4 TCP and UDP | Times TCP handshakes and validates echoed bytes on the advertised listeners. A TCP handshake of 300 ms or longer sets a possible retransmit hint based on elapsed time. |
@@ -61,7 +66,7 @@ exact fixture records in your authoritative DNS (with no wildcard `A` record):
 - `probe.<zone>` `AAAA` `2001:db8::42`
 - `echo.<zone>` `A` `198.51.100.42`
 
-Then run `netpassport scan --probe <your-probe> --dns-zone <zone>`. The client
+Then run `netpassport scan --probe <your-probe> --api <your-api> --dns-zone <zone>`. The client
 resolves each of those three records through the OS system resolver and checks
 exact equality against the probe's advertised records, then queries a random
 unregistered `missing-<12hex>.<zone>` `A` record to verify `NXDOMAIN` (detecting

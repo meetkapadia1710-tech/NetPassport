@@ -1,4 +1,5 @@
 import asyncio
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -6,6 +7,7 @@ import pytest
 from netpassport.m3 import PathMtuCheck, TracerouteCheck
 from netpassport.network_paths import (
     MAX_DF_PAYLOAD,
+    PING_ATTEMPTS,
     Hop,
     MtuResult,
     PingState,
@@ -59,6 +61,31 @@ def test_mtu_timeout_is_inconclusive() -> None:
         return PingState.REPLY if payload == 32 else PingState.TIMEOUT
 
     assert asyncio.run(find_mtu(ping)) == MtuResult(32, False, PingState.TIMEOUT)
+
+
+def test_mtu_survives_lost_pings_at_every_size() -> None:
+    attempts: Counter[int] = Counter()
+
+    async def ping(payload: int) -> PingState:
+        attempts[payload] += 1
+        if payload > 1472:
+            return PingState.FRAGMENTED
+        if attempts[payload] < PING_ATTEMPTS:
+            return PingState.TIMEOUT
+        return PingState.REPLY
+
+    assert asyncio.run(find_mtu(ping)) == MtuResult(1472, True, PingState.REPLY)
+
+
+def test_mtu_gives_up_on_a_silent_probe_after_bounded_attempts() -> None:
+    tested: list[int] = []
+
+    async def ping(payload: int) -> PingState:
+        tested.append(payload)
+        return PingState.TIMEOUT
+
+    assert asyncio.run(find_mtu(ping)) == MtuResult(None, False, PingState.TIMEOUT)
+    assert tested == [32] * PING_ATTEMPTS
 
 
 def test_mtu_unreachable_baseline_has_no_confirmed_payload() -> None:

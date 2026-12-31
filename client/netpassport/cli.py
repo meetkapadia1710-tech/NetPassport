@@ -13,7 +13,7 @@ from rich.text import Text
 from netpassport.app_wire import normalize_zone
 from netpassport.history import HistoryStore, PendingUpload, state_path
 from netpassport.models import CheckEntry, ScanReport
-from netpassport.scan import scan_probe
+from netpassport.scan import ProbeMismatch, scan_probe
 from netpassport.transport import DEFAULT_PROBE, ProbeTarget
 from netpassport.upload import (
     DEFAULT_API,
@@ -110,8 +110,15 @@ def scan(
         bool, typer.Option(help="Confirm upload without an interactive prompt.")
     ] = False,
     api: Annotated[
-        str, typer.Option(envvar="NETPASSPORT_API_URL", help="Backend API base URL.")
-    ] = DEFAULT_API,
+        str | None,
+        typer.Option(
+            envvar="NETPASSPORT_API_URL",
+            help=(
+                "Backend API base URL. Required for a remote probe. "
+                f"A local probe uses {DEFAULT_API}."
+            ),
+        ),
+    ] = None,
     label: Annotated[
         str | None, typer.Option(help="Optional public network label.")
     ] = None,
@@ -127,6 +134,14 @@ def scan(
         target = ProbeTarget.from_host(probe, config_port)
     except ValueError as error:
         raise typer.BadParameter(str(error), param_hint="--probe") from None
+    if api is None:
+        if not target.is_loopback:
+            raise typer.BadParameter(
+                "A remote probe needs the API it was deployed with. Pass --api "
+                "https://<app host> or set NETPASSPORT_API_URL.",
+                param_hint="--api",
+            )
+        api = DEFAULT_API
     try:
         origin = api_base(api)
     except ValueError as error:
@@ -144,9 +159,12 @@ def scan(
         def on_result(result: CheckEntry) -> None:
             progress.update(task, advance=1, description=f"Finished {result.name}")
 
-        report = asyncio.run(
-            scan_probe(target, on_result, dns_zone=dns_zone, api_url=origin)
-        )
+        try:
+            report = asyncio.run(
+                scan_probe(target, on_result, dns_zone=dns_zone, api_url=origin)
+            )
+        except ProbeMismatch as error:
+            raise typer.BadParameter(str(error), param_hint="--api") from None
     if report.assessment is not None:
         console.print(f"Network score: {report.assessment.score}/100")
         for verdict in report.assessment.verdicts:

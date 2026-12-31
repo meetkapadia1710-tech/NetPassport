@@ -376,6 +376,34 @@ def test_worker_backfills_unpublished_scan_from_postgres(backend: Backend) -> No
     assert backend.counts()["scans"] == 1
 
 
+def test_unreadable_stored_date_does_not_stall_the_worker(backend: Backend) -> None:
+    factory = sessions(backend.engine)
+    damaged = ScanUpload.model_validate(sample())
+    create_scan(factory, damaged)
+    # Rows stored before dates were range-checked can hold a year past 9999.
+    with backend.engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE scans SET created_at = CAST(:stored AS timestamptz), "
+                "payload = jsonb_set(payload, '{created_at}', to_jsonb(:sent ::text))"
+            ),
+            {
+                "stored": "10000-01-01 00:59:59+00",
+                "sent": "9999-12-31T23:59:59-01:00",
+            },
+        )
+    healthy = create_scan(factory, ScanUpload.model_validate(sample()))
+    with backend.worker():
+        wait_for(lambda: backend.ready(healthy), "the scan behind a damaged row")
+        [(_, fields)] = wait_for(
+            lambda: backend.queue.redis.xrange(backend.queue.dead_letter) or None,
+            "the damaged row to be set aside",
+        )
+    assert fields is not None
+    assert fields["scan_id"] == str(damaged.scan_id)
+    assert fields["reason"] == "invalid_payload"
+
+
 def test_poison_message_reaches_dead_letter_after_retries(backend: Backend) -> None:
     poisoned = "invalid-192.0.2.17"
     job = backend.queue.redis.xadd(backend.queue.stream, {"scan_id": poisoned})
