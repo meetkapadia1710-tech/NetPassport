@@ -12,6 +12,8 @@ class Check(ABC):
     name: str
     module: Module
     timeout: float
+    # Runs before the other checks so their traffic cannot distort it.
+    exclusive: bool = False
 
     @abstractmethod
     async def run(self) -> CheckResult:
@@ -45,18 +47,36 @@ async def run_scan(
     if not checks:
         return ScanReport(created_at=created_at, duration_ms=0, checks=[])
 
+    waiting = sum(check.exclusive for check in checks)
+    alone = asyncio.Lock()
+    quiet_done = asyncio.Event()
+    if not waiting:
+        quiet_done.set()
+
+    async def measure(check: Check) -> CheckResult:
+        try:
+            async with asyncio.timeout(check.timeout):
+                return await check.run()
+        except TimeoutError:
+            return CheckResult(status="fail", error="Check timed out.")
+        except Exception as error:
+            return CheckResult(
+                status="fail",
+                error=f"Check could not complete ({type(error).__name__}).",
+            )
+
     async def execute(check: Check) -> CheckEntry:
-        async with slots:
-            try:
-                async with asyncio.timeout(check.timeout):
-                    result = await check.run()
-            except TimeoutError:
-                result = CheckResult(status="fail", error="Check timed out.")
-            except Exception as error:
-                result = CheckResult(
-                    status="fail",
-                    error=f"Check could not complete ({type(error).__name__}).",
-                )
+        nonlocal waiting
+        if check.exclusive:
+            async with alone:
+                result = await measure(check)
+            waiting -= 1
+            if not waiting:
+                quiet_done.set()
+        else:
+            await quiet_done.wait()
+            async with slots:
+                result = await measure(check)
         completed = entry(check, result)
         if on_result is not None:
             on_result(completed)

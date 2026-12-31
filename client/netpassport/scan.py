@@ -32,6 +32,10 @@ from netpassport.transport import (
 from netpassport.verdict import assess, load_rules
 
 
+class ProbeMismatch(ValueError):
+    """The API describes a different probe from the one being scanned."""
+
+
 def transport_application_checks(
     target: ProbeTarget,
     settings: ProbeSettings | None,
@@ -78,6 +82,17 @@ async def scan_probe(
         if api_url is not None
         else None
     )
+    if (
+        not target.is_loopback
+        and api_settings is not None
+        and api_settings.http_port not in {None, target.port}
+    ):
+        # Its ports and fingerprint would make a healthy network look blocked.
+        raise ProbeMismatch(
+            f"The API at {api_url} describes a probe on port "
+            f"{api_settings.http_port}, but this scan targets port {target.port}. "
+            "Use the API deployed with this probe."
+        )
     expected_fingerprint = (
         api_settings.trusted_fingerprint() if api_settings is not None else None
     )

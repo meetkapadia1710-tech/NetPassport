@@ -43,9 +43,17 @@ py -3.12 -m venv .venv
 
 Add `--upload` to see the exact payload and decide whether to submit it to
 the local API. The report slug in the printed API link also opens in the
-dashboard. Use `history` to see saved scans and links. To scan a real network,
-set `--probe` to your own deployed probe so you measure the path out of that
-network.
+dashboard. Use `history` to see saved scans and links.
+
+To scan a real network, point the client at your own deployed probe and at the
+API deployed with it, so you measure the path out of that network:
+
+```powershell
+./.venv/Scripts/netpassport.exe scan --probe probe.example.net --api https://app.example.net
+```
+
+The API tells the client which ports and TLS certificate to expect, so a remote
+probe needs both options. See the [deployment guide](docs/DEPLOY.md).
 
 ## Development
 

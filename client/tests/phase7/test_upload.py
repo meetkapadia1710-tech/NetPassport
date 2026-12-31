@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 from netpassport import cli
 from netpassport.history import HistoryStore, PendingUpload
 from netpassport.models import CheckEntry, ScanReport
+from netpassport.scan import ProbeMismatch
 from netpassport.transport import ProbeTarget
 from netpassport.upload import (
     BACKOFF,
@@ -325,3 +326,49 @@ def test_cli_scan_reads_probe_and_api_env_vars_and_flags(
         ProbeTarget("localhost", 18000),
         "https://override.example.net:8443",
     )
+
+
+@pytest.mark.parametrize("probe", ["probe.example.net", "192.0.2.10"])
+def test_cli_requires_the_api_that_belongs_to_a_remote_probe(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, probe: str
+) -> None:
+    scans: list[str | None] = []
+
+    async def fake_scan(
+        *args: object, api_url: str | None = None, **kwargs: object
+    ) -> ScanReport:
+        scans.append(api_url)
+        return ScanReport(duration_ms=10, checks=[])
+
+    monkeypatch.setattr(cli, "scan_probe", fake_scan)
+    monkeypatch.setenv("NETPASSPORT_STATE_DIR", str(tmp_path))
+    monkeypatch.delenv("NETPASSPORT_PROBE_URL", raising=False)
+    monkeypatch.delenv("NETPASSPORT_API_URL", raising=False)
+    runner = CliRunner()
+
+    refused = runner.invoke(cli.app, ["scan", "--probe", probe])
+    assert refused.exit_code == 2
+    assert "NETPASSPORT_API_URL" in refused.output
+    empty = runner.invoke(cli.app, ["scan", "--probe", probe, "--api", ""])
+    assert empty.exit_code == 2
+    assert scans == []
+
+    local = runner.invoke(cli.app, ["scan", "--probe", "localhost"])
+    assert local.exit_code == 0, local.output
+    assert scans == ["http://127.0.0.1:8000"]
+
+
+def test_cli_explains_an_api_that_describes_another_probe(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def mismatch(*args: object, **kwargs: object) -> ScanReport:
+        raise ProbeMismatch("The API describes another probe.")
+
+    monkeypatch.setattr(cli, "scan_probe", mismatch)
+    monkeypatch.setenv("NETPASSPORT_STATE_DIR", str(tmp_path))
+    result = CliRunner().invoke(
+        cli.app,
+        ["scan", "--probe", "probe.example.net", "--api", "http://127.0.0.1:8000"],
+    )
+    assert result.exit_code == 2
+    assert "describes another probe" in result.output

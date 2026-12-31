@@ -1,5 +1,6 @@
 import ipaddress
 import re
+from datetime import UTC, datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
@@ -17,6 +18,9 @@ from netpassport.models import Module, Status
 
 MAX_SCAN_BYTES = 64 * 1024
 MAX_ASN = 4_294_967_294
+# Dates near year 1 or 9999 can leave Python's range once converted to UTC.
+EARLIEST_SCAN = datetime(2000, 1, 1, tzinfo=UTC)
+LATEST_SCAN = datetime(2100, 1, 1, tzinfo=UTC)
 Asn = Annotated[int, Field(strict=True, ge=1, le=MAX_ASN)] | Literal["unknown"]
 METRICS: dict[str, tuple[Module, frozenset[str]]] = {
     "udp_quality": (
@@ -192,6 +196,13 @@ class ScanUpload(BaseModel):
     asn: Asn
     label: str | None = Field(default=None, min_length=1, max_length=80)
     checks: list[UploadedCheck] = Field(min_length=1, max_length=len(METRICS))
+
+    @field_validator("created_at")
+    @classmethod
+    def validate_created_at(cls, value: datetime) -> datetime:
+        if not EARLIEST_SCAN <= value < LATEST_SCAN:
+            raise ValueError("Scan date is out of range")
+        return value
 
     @field_validator("label")
     @classmethod

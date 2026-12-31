@@ -2,15 +2,19 @@ from secrets import token_urlsafe
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, defer, sessionmaker
 
 from netpassport.models import CheckEntry, utc_now
 from netpassport.upload_schema import ScanUpload
 from netpassport.verdict import assess, load_rules
 from netpassport_server.queue import ScanQueue
 from netpassport_server.tables import CheckRow, Network, NetworkStat, Scan, VerdictRow
+
+# The worker never needs the uploaded date, and a stored date that Python cannot
+# represent would otherwise make the whole row unreadable.
+WITHOUT_SCAN_DATE = defer(Scan.created_at, raiseload=True)
 
 
 class ScanConflict(Exception):
@@ -72,7 +76,7 @@ def create_scan(factory: sessionmaker[Session], upload: ScanUpload) -> str:
 def publish_pending(
     factory: sessionmaker[Session], queue: ScanQueue, scan_id: UUID | None = None
 ) -> None:
-    statement = select(Scan).where(
+    statement = select(Scan.id).where(
         Scan.queued_at.is_(None), Scan.processed_at.is_(None), Scan.failed_at.is_(None)
     )
     if scan_id is not None:
@@ -82,15 +86,23 @@ def publish_pending(
             statement.order_by(Scan.received_at)
             .limit(25)
             .with_for_update(skip_locked=True)
-        )
-        for scan in pending:
-            queue.publish(scan.id)
-            scan.queued_at = utc_now()
+        ).all()
+        for pending_id in pending:
+            queue.publish(pending_id)
+        if pending:
+            session.execute(
+                update(Scan).where(Scan.id.in_(pending)).values(queued_at=utc_now())
+            )
 
 
 def process_scan(factory: sessionmaker[Session], scan_id: UUID) -> None:
     with factory.begin() as session:
-        scan = session.scalar(select(Scan).where(Scan.id == scan_id).with_for_update())
+        scan = session.scalar(
+            select(Scan)
+            .where(Scan.id == scan_id)
+            .options(WITHOUT_SCAN_DATE)
+            .with_for_update()
+        )
         if scan is None:
             raise PoisonJob("missing_scan")
         if scan.processed_at is not None or scan.failed_at is not None:
@@ -151,7 +163,12 @@ def process_scan(factory: sessionmaker[Session], scan_id: UUID) -> None:
 
 def mark_failed(factory: sessionmaker[Session], scan_id: UUID) -> bool:
     with factory.begin() as session:
-        scan = session.scalar(select(Scan).where(Scan.id == scan_id).with_for_update())
+        scan = session.scalar(
+            select(Scan)
+            .where(Scan.id == scan_id)
+            .options(WITHOUT_SCAN_DATE)
+            .with_for_update()
+        )
         if scan is None:
             return True
         if scan.processed_at is not None:

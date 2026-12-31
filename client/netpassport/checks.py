@@ -46,6 +46,7 @@ class UdpQualityCheck(Check):
     name = "udp_quality"
     module = "M1"
     timeout = 5.0
+    exclusive = True
 
     def __init__(
         self, host: str, port: int | None, samples: Samples = udp_echo_samples

@@ -33,6 +33,8 @@ FIXTURE_FINGERPRINTS = frozenset(
         "9884e150f5b3018fb8f67c177f20bbdf11ef69e30fc782da223831a581d7454e",
     }
 )
+# Clients send from ephemeral ports. Lower source ports belong to services.
+LOWEST_CLIENT_PORT = 1024
 COMMON_NAME = re.compile(r"[A-Za-z0-9.-]{1,64}")
 Address = tuple[str, int] | tuple[str, int, int, int]
 ConnectionHandler = Callable[
@@ -202,7 +204,9 @@ class DatagramProbe(asyncio.DatagramProtocol):
         dns_chaos: Chaos | None,
         port: int,
         records: dict[str, dict[int, str]],
+        service_ports: frozenset[int],
     ) -> None:
+        self.service_ports = service_ports
         self.echo_chaos = echo_chaos
         self.dns_chaos = dns_chaos
         self.port = port
@@ -219,6 +223,12 @@ class DatagramProbe(asyncio.DatagramProtocol):
 
     def datagram_received(self, data: bytes, addr: Address) -> None:
         question = dns.parse_question(data) if self.dns_chaos is not None else None
+        if question is None and (
+            addr[1] < LOWEST_CLIENT_PORT or addr[1] in self.service_ports
+        ):
+            # A forged source port could aim an echo at another responder, and
+            # the two would then answer each other without end.
+            return
         chaos = self.dns_chaos if question is not None else self.echo_chaos
         if chaos is None or chaos.mode == "blackhole" or chaos.drops(random.random()):
             return
@@ -288,12 +298,16 @@ async def run(config: Config, env: Mapping[str, str] = os.environ) -> None:
         )
 
         loop = asyncio.get_running_loop()
-        for port in sorted({*config.udp_ports, config.dns_port}):
+        datagram_ports = sorted({*config.udp_ports, config.dns_port})
+        service_ports = frozenset(config.port(port) for port in datagram_ports)
+        for port in datagram_ports:
             echo_chaos = (
                 config.behavior(f"udp:{port}") if port in config.udp_ports else None
             )
             dns_chaos = config.behavior("dns") if port == config.dns_port else None
-            protocol = DatagramProbe(echo_chaos, dns_chaos, port, records)
+            protocol = DatagramProbe(
+                echo_chaos, dns_chaos, port, records, service_ports
+            )
             transport, _ = await loop.create_datagram_endpoint(
                 lambda: protocol, local_addr=(config.host, config.port(port))
             )

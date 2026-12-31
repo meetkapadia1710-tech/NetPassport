@@ -25,6 +25,10 @@ The first blocked reason takes precedence over earlier warnings.
 Video calls use the packet loss and jitter statuses from the UDP quality
 check. Older or incomplete records fall back to the overall quality status.
 A confirmed MTU lower bound of at least 1280 bytes satisfies the web rule.
+Some networks block ping, which leaves the MTU unmeasured. In that case only, a
+completed `upload_throughput` check satisfies the web rule, because 128 KiB got
+through over TCP. The upload never overrides an MTU problem that ping measured.
+The score still gives `path_mtu` the credit for its own status.
 
 ## Score weights
 

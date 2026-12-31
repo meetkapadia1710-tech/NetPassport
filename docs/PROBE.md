@@ -10,6 +10,9 @@ TCP and UDP echo return the bytes they receive. Send an HTTP POST to
 The response contains the byte count as `{"size": 1400}`. The HTTP endpoints
 are also available over TLS. UDP port 53 answers DNS questions for the
 published records and echoes other datagrams. Unknown names return NXDOMAIN.
+Apart from DNS questions, the probe ignores datagrams whose source port is below
+1024 or is one of its own UDP ports. Clients send from higher ports, and a forged
+source port could otherwise make two services echo each other without end.
 The captive-portal check uses `GET /v1/probe/captive`, which returns an empty
 HTTP 204 with the expected probe marker in `X-NetPassport-Probe`.
 `GET /v1/probe/asn` returns the observed network's ASN number, name, and

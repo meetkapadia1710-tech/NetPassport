@@ -55,3 +55,20 @@ def test_worker_reconnects_and_recreates_consumer_group(
     assert queue.ensure_group.call_count == 2
     assert queue.read.call_count == 2
     stop.wait.assert_called_once_with(0.5)
+
+
+def test_failing_outbox_does_not_block_queued_jobs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stop = Mock(spec=Event)
+    stop.is_set.side_effect = [False, False, True]
+    queue = Mock(spec=ScanQueue)
+    queue.read.return_value = []
+    publisher = Mock(side_effect=SQLAlchemyError("unreadable row"))
+    monkeypatch.setattr(worker, "publish_pending", publisher)
+    monkeypatch.setattr(worker, "monotonic", Mock(return_value=100.0))
+
+    worker.run_worker(Mock(), queue, stop)
+
+    publisher.assert_called_once()
+    queue.read.assert_called_once()

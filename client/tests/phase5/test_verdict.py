@@ -184,6 +184,45 @@ def test_mtu_boundary(
 
 
 @pytest.mark.parametrize(
+    ("mtu", "upload", "expected", "reason"),
+    [
+        # Nothing answered ping, so a completed bulk upload is the evidence.
+        (("warn", {"ping_state": "timeout"}), "ok", "ok", "large upload got through"),
+        (
+            ("warn", {"ping_state": "unreachable", "confirmed_payload_bytes": None}),
+            "ok",
+            "ok",
+            "large upload got through",
+        ),
+        (("skip", {}), "ok", "ok", "large upload got through"),
+        (("warn", {"ping_state": "timeout"}), "fail", "risky", "could not be verified"),
+        (("warn", {"ping_state": "timeout"}), None, "risky", "could not be verified"),
+        # Ping did measure a problem, so the upload cannot hide it.
+        (("ok", {"likely_mtu_bytes": 1279}), "ok", "risky", "could not support"),
+        (
+            ("warn", {"ping_state": "timeout", "confirmed_payload_bytes": 1000}),
+            "ok",
+            "risky",
+            "showed problems",
+        ),
+        (("warn", {"ping_state": "fragmented"}), "ok", "risky", "showed problems"),
+        (("ok", {"likely_mtu_bytes": 1500}), "ok", "ok", "MTU met the minimum"),
+    ],
+)
+def test_web_uses_the_upload_only_when_ping_was_not_answered(
+    mtu: tuple[Status, dict[str, JsonValue]],
+    upload: Status | None,
+    expected: VerdictStatus,
+    reason: str,
+) -> None:
+    entries = baseline({"path_mtu": None, "upload_throughput": upload})
+    report = assess([*entries, check("path_mtu", *mtu)], load_rules())
+    verdict = next(item for item in report.verdicts if item.app == "web")
+    assert verdict.status == expected
+    assert reason in verdict.reason
+
+
+@pytest.mark.parametrize(
     ("loss", "jitter", "status", "reason"),
     [
         ("ok", "ok", "ok", "low packet loss and jitter"),

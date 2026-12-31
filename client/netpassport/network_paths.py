@@ -11,6 +11,7 @@ from netpassport.windows import ping_replied
 
 MAX_DF_PAYLOAD = 65_500
 IPV4_ICMP_OVERHEAD = 28
+PING_ATTEMPTS = 3
 
 FRAGMENTED = re.compile(
     r"(?:fragment[^\r\n]*\bDF\b|\bDF\b[^\r\n]*fragment)", re.IGNORECASE
@@ -58,14 +59,23 @@ class MtuResult:
 
 
 async def find_mtu(ping: Callable[[int], Awaitable[PingState]]) -> MtuResult:
+    async def settled(payload: int) -> PingState:
+        # One lost packet looks the same as a path that drops this size.
+        state = await ping(payload)
+        for _ in range(PING_ATTEMPTS - 1):
+            if state != PingState.TIMEOUT:
+                break
+            state = await ping(payload)
+        return state
+
     lower = 32
-    baseline = await ping(lower)
+    baseline = await settled(lower)
     if baseline != PingState.REPLY:
         return MtuResult(None, False, baseline)
     upper = MAX_DF_PAYLOAD + 1
     while upper - lower > 1:
         payload = (lower + upper) // 2
-        state = await ping(payload)
+        state = await settled(payload)
         if state == PingState.REPLY:
             lower = payload
         elif state == PingState.FRAGMENTED:

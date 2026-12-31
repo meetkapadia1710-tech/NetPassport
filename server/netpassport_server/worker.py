@@ -63,8 +63,10 @@ def run_worker(
                 queue.ensure_group()
                 needs_group = False
             if monotonic() >= next_outbox:
-                publish_pending(factory, queue)
+                # Schedule the next pass first so a failing outbox cannot keep
+                # the worker from reading jobs that are already queued.
                 next_outbox = monotonic() + 1
+                publish_pending(factory, queue)
             for job in queue.read(consumer):
                 if stop.is_set():
                     break
