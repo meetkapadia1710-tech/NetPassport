@@ -2,6 +2,7 @@ x-app-environment: &app-environment
   NETPASSPORT_DATABASE_URL: postgresql+psycopg://netpassport:${NETPASSPORT_POSTGRES_PASSWORD:?Set the Postgres password}@postgres:5432/netpassport
   NETPASSPORT_REDIS_URL: redis://:${NETPASSPORT_REDIS_PASSWORD:?Set the Redis password}@redis:6379/0
   NETPASSPORT_PROBE_URL: ${NETPASSPORT_PROBE_URL:?Set the probe configuration URL}
+  NETPASSPORT_PROBE_FINGERPRINT: ${NETPASSPORT_PROBE_FINGERPRINT:?Set the probe TLS SHA-256 fingerprint}
   NETPASSPORT_RATE_SECRET: ${NETPASSPORT_RATE_SECRET:?Set the rate-limit secret}
   NETPASSPORT_RATE_LIMIT: ${NETPASSPORT_RATE_LIMIT:-120}
   NETPASSPORT_CORS_ORIGINS: ${NETPASSPORT_CORS_ORIGINS:-}

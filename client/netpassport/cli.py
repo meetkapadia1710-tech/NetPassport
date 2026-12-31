@@ -2,6 +2,7 @@ import asyncio
 import sqlite3
 import sys
 from typing import Annotated
+from uuid import UUID
 
 import typer
 from pydantic import ValidationError
@@ -19,6 +20,7 @@ from netpassport.upload import (
     DEFAULT_API,
     api_base,
     build_upload_payload,
+    delete_report,
     probe_network_key,
     try_upload,
     validate_public_label,
@@ -45,8 +47,10 @@ def upload_scan(
     try:
         asyncio.run(validate_public_label(label))
         shared_key = asyncio.run(probe_network_key(target))
-        salt = store.salt() if private or shared_key is None else None
-        payload = build_upload_payload(report, shared_key, salt, label, private=private)
+        salt = store.salt()
+        payload = build_upload_payload(
+            report, shared_key, salt, label, private=private, delete_salt=salt
+        )
     except ValidationError:
         raise typer.BadParameter(
             "The scan or label could not be prepared for upload."
@@ -224,6 +228,41 @@ def history(
         typer.echo(f"{item.created_at}  {item.status}  {score}  {item.scan_id}")
         if item.report_url is not None:
             typer.echo(f"  {item.report_url}")
+
+
+@app.command()
+def delete(
+    scan_id: Annotated[
+        UUID, typer.Argument(help="Scan ID shown by `netpassport history`.")
+    ],
+    yes: Annotated[
+        bool, typer.Option(help="Delete without an interactive prompt.")
+    ] = False,
+) -> None:
+    """Permanently delete a report that this installation uploaded."""
+    try:
+        store = HistoryStore(state_path())
+        origin = store.uploaded_to(scan_id)
+        if origin is None:
+            raise typer.BadParameter(
+                "This computer's history has no uploaded report with that scan ID.",
+                param_hint="SCAN_ID",
+            )
+        if not yes and not typer.confirm(
+            f"Permanently delete this report from {origin}?", default=False
+        ):
+            typer.echo("Nothing deleted.")
+            return
+        error = delete_report(origin, scan_id, store.salt())
+        if error is None:
+            store.mark_deleted(scan_id)
+    except (OSError, sqlite3.Error):
+        typer.echo("Local scan history could not be updated.", err=True)
+        raise typer.Exit(1) from None
+    if error is not None:
+        typer.echo(f"Report not deleted. {error}", err=True)
+        raise typer.Exit(1)
+    typer.echo("Report deleted.")
 
 
 def main() -> None:

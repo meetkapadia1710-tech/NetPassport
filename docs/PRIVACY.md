@@ -30,12 +30,35 @@ portion by itself.
 
 ## Scan intake
 
-The backend accepts the ASN number or `unknown`, the salted network hash,
-an optional label, and allowlisted measurements. It rejects raw identifiers,
-free-form check errors, and stray fields, including fields inside traceroute
-hops. Public reports omit the network hash. For rate limiting, Redis keeps an
-expiring keyed digest of the connection address. API access logs are disabled
-and forwarding headers do not supply the rate-limit address.
+The backend accepts the ASN number or `unknown`, the salted network hash, an
+optional label, a delete key, and allowlisted measurements. It rejects raw
+identifiers, free-form check errors, and stray fields, including fields inside
+traceroute hops. Public reports omit the network hash and the delete key. A
+network appears under the label most of its scans use, and the oldest label
+wins a tie. For rate limiting, Redis keeps an expiring keyed digest of the
+connection address. API access logs are disabled and forwarding headers do not
+supply the rate-limit address.
+
+## Retention and deletion
+
+The backend keeps scans and their reports in Postgres until someone deletes
+them. Nothing expires automatically. Rate-limit digests expire after a minute by
+default. Request logs hold the route, status, and duration, without addresses or
+report links.
+
+`netpassport delete <scan-id>` permanently removes an uploaded scan, its report,
+and its share of the crowd counts. Deleting the last scan of a network also
+removes the network hash, label, and ASN. Copies in the operator's database
+backups remain until those backups are replaced.
+
+Each upload includes a delete key: a SHA-256 hash of a secret derived from the
+local installation salt and the scan ID. The backend can check the secret but
+cannot derive it, and delete keys from the same installation cannot be linked to
+each other. A report link or scan ID is not enough to delete a report. If the
+local history file is lost, or the report was uploaded by an older client, only
+the operator can remove it.
+
+The local history file stays on the device until you delete it.
 
 ## Local queue and network keys
 
@@ -72,3 +95,8 @@ verification (`NETPASSPORT_API_URL` / `--api`). Plain `http://` probe and API
 URLs are restricted to `localhost` / `127.0.0.1` local development. If the API
 config request fails or fails TLS verification, `tls_interception` reports
 `skip: cannot verify` rather than passing.
+
+The API itself reads that configuration from the probe, which may be over plain
+HTTP. Production deployments pin the probe certificate on the API with
+`NETPASSPORT_PROBE_FINGERPRINT`, so an altered fingerprint is refused instead of
+passed on to clients.

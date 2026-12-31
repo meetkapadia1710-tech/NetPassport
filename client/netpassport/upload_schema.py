@@ -1,3 +1,4 @@
+import hashlib
 import ipaddress
 import re
 from datetime import UTC, datetime
@@ -186,6 +187,11 @@ class UploadedCheck(BaseModel):
         return self
 
 
+def delete_key(token: str) -> str:
+    """The public half of a delete token. The server stores only this."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 class ScanUpload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -195,6 +201,7 @@ class ScanUpload(BaseModel):
     network_key: str = Field(pattern=r"^[a-f0-9]{64}$")
     asn: Asn
     label: str | None = Field(default=None, min_length=1, max_length=80)
+    delete_key: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     checks: list[UploadedCheck] = Field(min_length=1, max_length=len(METRICS))
 
     @field_validator("created_at")

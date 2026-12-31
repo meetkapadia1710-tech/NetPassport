@@ -1,4 +1,5 @@
 import os
+import re
 import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -32,6 +33,15 @@ def cors_origins(value: str) -> tuple[str, ...]:
     return origins
 
 
+def certificate_fingerprint(value: str) -> str | None:
+    fingerprint = value.strip().replace(":", "").lower()
+    if not fingerprint:
+        return None
+    if re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None:
+        raise ValueError("NETPASSPORT_PROBE_FINGERPRINT must be a SHA-256 fingerprint")
+    return fingerprint
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str
@@ -44,6 +54,7 @@ class Settings:
     reclaim_ms: int
     max_attempts: int
     cors_origins: tuple[str, ...] = ()
+    probe_fingerprint: str | None = None
 
     @classmethod
     def load(cls, env: Mapping[str, str] = os.environ) -> "Settings":
@@ -63,6 +74,9 @@ class Settings:
             reclaim_ms=positive(env, "NETPASSPORT_RECLAIM_MS", 2000),
             max_attempts=positive(env, "NETPASSPORT_MAX_ATTEMPTS", 3),
             cors_origins=cors_origins(env.get("NETPASSPORT_CORS_ORIGINS", "")),
+            probe_fingerprint=certificate_fingerprint(
+                env.get("NETPASSPORT_PROBE_FINGERPRINT", "")
+            ),
         )
 
 

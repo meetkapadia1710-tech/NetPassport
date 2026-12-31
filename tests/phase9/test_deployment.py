@@ -361,6 +361,7 @@ def test_app_compose_resolves_to_private_backend_and_caddy_ports() -> None:
         **os.environ,
         "NETPASSPORT_APP_HOST": "app.example.net",
         "NETPASSPORT_PROBE_URL": "http://probe.example.net:8000",
+        "NETPASSPORT_PROBE_FINGERPRINT": "ab" * 32,
         "NETPASSPORT_POSTGRES_PASSWORD": secrets.token_hex(32),
         "NETPASSPORT_REDIS_PASSWORD": secrets.token_hex(32),
         "NETPASSPORT_RATE_SECRET": secrets.token_hex(32),
@@ -402,6 +403,20 @@ def test_app_compose_resolves_to_private_backend_and_caddy_ports() -> None:
         services["api"]["environment"]["NETPASSPORT_PROBE_URL"]
         == "http://probe.example.net:8000"
     )
+    assert (
+        services["api"]["environment"]["NETPASSPORT_PROBE_FINGERPRINT"] == "ab" * 32
+    )
+    unpinned = subprocess.run(
+        ["docker", "compose", "-f", "docker-compose.app.yml", "config", "--quiet"],
+        cwd=ROOT,
+        env={**env, "NETPASSPORT_PROBE_FINGERPRINT": ""},
+        capture_output=True,
+        text=True,
+        timeout=25,
+        check=False,
+    )
+    assert unpinned.returncode != 0
+    assert "Set the probe TLS SHA-256 fingerprint" in unpinned.stderr
     for name in ("postgres", "redis", "api", "worker", "web", "caddy"):
         assert services[name]["restart"] == "unless-stopped"
     assert services["migrate"]["restart"] == "no"

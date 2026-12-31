@@ -18,6 +18,7 @@ from netpassport_server.store import (
     mark_failed,
     process_scan,
     publish_pending,
+    requeue_lost,
 )
 from netpassport_server.worker_health import heartbeat_path
 
@@ -56,15 +57,19 @@ def run_worker(
 ) -> None:
     consumer = uuid4().hex
     next_outbox = 0.0
+    next_recovery = 0.0
     needs_group = True
     while not stop.is_set():
         try:
             if needs_group:
                 queue.ensure_group()
                 needs_group = False
+            # Both passes schedule their next run first, so one that fails cannot
+            # keep the worker from reading jobs that are already queued.
+            if monotonic() >= next_recovery:
+                next_recovery = monotonic() + 30
+                requeue_lost(factory, queue)
             if monotonic() >= next_outbox:
-                # Schedule the next pass first so a failing outbox cannot keep
-                # the worker from reading jobs that are already queued.
                 next_outbox = monotonic() + 1
                 publish_pending(factory, queue)
             for job in queue.read(consumer):

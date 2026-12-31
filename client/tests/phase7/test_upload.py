@@ -17,11 +17,12 @@ from netpassport.upload import (
     api_base,
     build_upload_payload,
     connected_ssid,
+    delete_token,
     network_key,
     try_upload,
     validate_public_label,
 )
-from netpassport.upload_schema import ScanUpload
+from netpassport.upload_schema import ScanUpload, delete_key
 from netpassport.windows import CommandResult
 
 pytestmark = pytest.mark.unit
@@ -372,3 +373,73 @@ def test_cli_explains_an_api_that_describes_another_probe(
     )
     assert result.exit_code == 2
     assert "describes another probe" in result.output
+
+
+def test_delete_token_is_private_to_one_install_and_one_scan() -> None:
+    report = ScanReport(
+        duration_ms=0, checks=[CheckEntry(name="tcp_22", module="M4", status="ok")]
+    )
+    salt = b"a" * 32
+    token = delete_token(salt, report.scan_id)
+    assert token == delete_token(salt, report.scan_id)
+    assert token != delete_token(b"b" * 32, report.scan_id)
+    assert token != delete_token(salt, uuid4())
+    payload = build_upload_payload(report, SHARED, None, delete_salt=salt)
+    assert payload.delete_key == delete_key(token)
+    assert payload.network_key == SHARED
+    wire = payload.model_dump_json(exclude_none=True)
+    assert token not in wire and salt.hex() not in wire
+
+
+def uploaded_report(tmp_path: Path) -> tuple[HistoryStore, ScanReport, str]:
+    store = HistoryStore(tmp_path / "history.sqlite3")
+    report = ScanReport(duration_ms=0, checks=[])
+    url = f"{API}/v1/reports/a123456789012345"
+    store.record(report)
+    store.enqueue(PendingUpload(report.scan_id, API, "{}"))
+    store.finish(report.scan_id, "uploaded", url, None)
+    return store, report, url
+
+
+def test_cli_deletes_only_after_confirmation_and_updates_history(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    store, report, _ = uploaded_report(tmp_path)
+    calls: list[tuple[object, ...]] = []
+
+    def fake_delete(*args: object) -> None:
+        calls.append(args)
+
+    monkeypatch.setattr(cli, "delete_report", fake_delete)
+    monkeypatch.setenv("NETPASSPORT_STATE_DIR", str(tmp_path))
+    runner = CliRunner()
+
+    declined = runner.invoke(cli.app, ["delete", str(report.scan_id)], input="n\n")
+    assert declined.exit_code == 0 and "Nothing deleted." in declined.output
+    unknown = runner.invoke(cli.app, ["delete", str(uuid4()), "--yes"])
+    assert unknown.exit_code == 2
+    assert calls == []
+
+    deleted = runner.invoke(cli.app, ["delete", str(report.scan_id)], input="y\n")
+    assert deleted.exit_code == 0 and "Report deleted." in deleted.output
+    assert calls == [(API, report.scan_id, store.salt())]
+    [item] = store.recent(10)
+    assert (item.status, item.report_url) == ("deleted", None)
+    assert runner.invoke(cli.app, ["delete", str(report.scan_id)]).exit_code == 2
+
+
+def test_failed_delete_keeps_the_report_in_history(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    store, report, url = uploaded_report(tmp_path)
+
+    def refuse(api_url: str) -> None:
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr("netpassport.upload.connect", refuse)
+    monkeypatch.setenv("NETPASSPORT_STATE_DIR", str(tmp_path))
+    result = CliRunner().invoke(cli.app, ["delete", str(report.scan_id), "--yes"])
+    assert result.exit_code == 1
+    assert "Report not deleted. Backend unavailable." in result.output
+    [item] = store.recent(10)
+    assert (item.status, item.report_url) == ("uploaded", url)

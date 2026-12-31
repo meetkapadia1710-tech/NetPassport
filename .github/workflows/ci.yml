@@ -44,3 +44,28 @@ jobs:
       - name: Stop Compose services
         if: always()
         run: ./scripts/dev.ps1 -Action Down
+
+  # The client targets Windows. Hosted Windows runners cannot run the Linux
+  # containers, so this job covers everything that needs no live services.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install gate tools
+        run: |
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --group dev
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install -e ./client -e ./server
+      - name: Check types
+        run: python -m mypy .
+      - name: Run unit tests
+        run: python -m pytest -m unit
