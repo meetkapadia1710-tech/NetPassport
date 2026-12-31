@@ -72,3 +72,23 @@ def test_failing_outbox_does_not_block_queued_jobs(
 
     publisher.assert_called_once()
     queue.read.assert_called_once()
+
+
+def test_failing_recovery_does_not_block_new_or_queued_jobs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stop = Mock(spec=Event)
+    stop.is_set.side_effect = [False, False, True]
+    queue = Mock(spec=ScanQueue)
+    queue.read.return_value = []
+    recovery = Mock(side_effect=SQLAlchemyError("recovery failed"))
+    publisher = Mock()
+    monkeypatch.setattr(worker, "requeue_lost", recovery)
+    monkeypatch.setattr(worker, "publish_pending", publisher)
+    monkeypatch.setattr(worker, "monotonic", Mock(return_value=100.0))
+
+    worker.run_worker(Mock(), queue, stop)
+
+    recovery.assert_called_once()
+    publisher.assert_called_once()
+    queue.read.assert_called_once()

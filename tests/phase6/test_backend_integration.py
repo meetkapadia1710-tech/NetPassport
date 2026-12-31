@@ -25,11 +25,11 @@ from uvicorn import Config as UvicornConfig
 from uvicorn import Server
 
 from netpassport.models import utc_now
-from netpassport.upload_schema import ScanUpload
+from netpassport.upload_schema import ScanUpload, delete_key
 from netpassport_server.api import create_app
 from netpassport_server.queue import ScanQueue, redis_connection
 from netpassport_server.settings import Settings, database, sessions
-from netpassport_server.store import create_scan
+from netpassport_server.store import create_scan, publish_pending, requeue_lost
 from netpassport_server.tables import CheckRow, Network, NetworkStat, Scan, VerdictRow
 
 pytestmark = pytest.mark.integration
@@ -402,6 +402,133 @@ def test_unreadable_stored_date_does_not_stall_the_worker(backend: Backend) -> N
     assert fields is not None
     assert fields["scan_id"] == str(damaged.scan_id)
     assert fields["reason"] == "invalid_payload"
+
+
+def test_scan_is_requeued_after_redis_loses_its_job(backend: Backend) -> None:
+    lost, recent = sample(), sample()
+    slugs = [backend.submit(payload) for payload in (lost, recent)]
+    backend.queue.redis.delete(backend.queue.stream)
+    with backend.engine.begin() as connection:
+        connection.execute(
+            text("UPDATE scans SET queued_at = queued_at - interval '5 minutes'")
+        )
+        connection.execute(
+            text("UPDATE scans SET queued_at = now() WHERE id = :id"),
+            {"id": recent["scan_id"]},
+        )
+    with backend.worker():
+        wait_for(lambda: backend.ready(slugs[0]), "the scan Redis lost")
+    # A scan queued moments ago is given time before it counts as lost.
+    assert backend.ready(slugs[1]) is None
+    assert backend.counts()["verdicts"] == 5
+
+
+def test_unfinished_jobs_are_not_requeued_while_redis_holds_them(
+    backend: Backend,
+) -> None:
+    backend.submit(sample())
+    factory = sessions(backend.engine)
+    with backend.engine.begin() as connection:
+        connection.execute(
+            text("UPDATE scans SET queued_at = queued_at - interval '5 minutes'")
+        )
+    requeue_lost(factory, backend.queue)
+    publish_pending(factory, backend.queue)
+    assert backend.queue.redis.xlen(backend.queue.stream) == 1
+
+
+def test_network_is_named_by_its_most_used_label(backend: Backend) -> None:
+    def name_after(label: str | None) -> str | None:
+        slug = backend.submit({**sample(), "label": label})
+        name: str | None = backend.request(f"/v1/reports/{slug}")[1]["network"]["label"]
+        return name
+
+    assert name_after(None) is None
+    assert name_after("Prank name") == "Prank name"
+    assert name_after("Campus Lab") == "Prank name"
+    assert name_after(None) == "Prank name"
+    assert name_after("Campus Lab") == "Campus Lab"
+    assert name_after("Prank name") == "Prank name"
+    assert backend.counts()["networks"] == 1
+
+
+def erase(backend: Backend, scan_id: str, authorization: str | None) -> int:
+    connection = http.client.HTTPConnection("127.0.0.1", backend.port, timeout=15)
+    headers = {"Authorization": authorization} if authorization is not None else {}
+    try:
+        connection.request("DELETE", f"/v1/scans/{scan_id}", headers=headers)
+        return connection.getresponse().status
+    finally:
+        connection.close()
+
+
+def test_uploader_can_delete_a_scan_and_its_crowd_counts(backend: Backend) -> None:
+    kept = {**sample(), "label": "Campus Lab"}
+    removed = {**sample(ssh_ok=False), "label": "Prank name"}
+    removed["delete_key"] = delete_key("uploader secret")
+    slug = backend.submit(removed)
+    with backend.worker():
+        wait_for(lambda: backend.ready(slug), "the scan to delete")
+        kept_slug = backend.submit(kept)
+        report = wait_for(lambda: backend.ready(kept_slug), "the scan to keep")
+    assert report["network"]["label"] == "Prank name"
+    assert "delete_key" not in json.dumps(backend.request(f"/v1/reports/{slug}")[1])
+
+    scan_id = removed["scan_id"]
+    for refused in (None, "Bearer", "Bearer wrong", "Basic uploader secret"):
+        assert erase(backend, scan_id, refused) == 404
+    # The stored hash is not itself a working token.
+    assert erase(backend, scan_id, f"Bearer {removed['delete_key']}") == 404
+    # A scan uploaded without a delete key cannot be deleted by anyone.
+    assert erase(backend, kept["scan_id"], "Bearer uploader secret") == 404
+    assert backend.counts()["scans"] == 2
+
+    assert erase(backend, scan_id, "Bearer uploader secret") == 204
+    assert erase(backend, scan_id, "Bearer uploader secret") == 404
+    assert backend.request(f"/v1/reports/{slug}")[0] == 404
+    assert backend.counts() == {
+        "scans": 1,
+        "checks": 5,
+        "verdicts": 5,
+        "networks": 1,
+        "network_stats": 5,
+    }
+    [ssh] = backend.request("/v1/apps/git_ssh/networks")[1]
+    assert ssh["network"]["label"] == "Campus Lab"
+    assert (ssh["stats"]["blocked"], ssh["stats"]["scans"]) == (0, 1)
+
+
+def test_deleting_the_last_processed_scan_leaves_no_empty_counts(
+    backend: Backend,
+) -> None:
+    removed = {**sample(), "delete_key": delete_key("uploader secret")}
+    queued = {**sample(), "delete_key": delete_key("uploader secret")}
+    slug = backend.submit(removed)
+    with backend.worker():
+        wait_for(lambda: backend.ready(slug), "the scan to delete")
+    backend.submit(queued)
+    assert erase(backend, removed["scan_id"], "Bearer uploader secret") == 204
+    assert backend.request("/v1/apps/git_ssh/networks") == (200, [])
+
+    # Nothing about the network outlives its last scan, even a queued one.
+    assert erase(backend, queued["scan_id"], "Bearer uploader secret") == 204
+    assert set(backend.counts().values()) == {0}
+    assert backend.request("/v1/networks/search?q=campus")[1] == []
+    with backend.worker():
+        wait_for(
+            lambda: None if backend.queue.has_jobs() else True,
+            "the deleted scan's job to be dropped",
+        )
+    assert backend.queue.redis.xlen(backend.queue.dead_letter) == 0
+    assert set(backend.counts().values()) == {0}
+
+
+def test_retry_matches_a_scan_stored_before_delete_keys(backend: Backend) -> None:
+    payload = sample()
+    slug = backend.submit(payload)
+    with backend.engine.begin() as connection:
+        connection.execute(text("UPDATE scans SET payload = payload - 'delete_key'"))
+    assert backend.submit(payload) == slug
 
 
 def test_poison_message_reaches_dead_letter_after_retries(backend: Backend) -> None:

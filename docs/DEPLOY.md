@@ -102,6 +102,18 @@ self-signed certificate inside the `probe-salt` Docker volume
 publishes that certificate's SHA-256 fingerprint at `/v1/probe/config`, and
 refuses to start if a committed fixture certificate is detected.
 
+### Save the probe certificate fingerprint
+
+On the probe VPS, print the SHA-256 fingerprint of the certificate it generated:
+
+```bash
+docker compose -p netpassport-probe -f docker-compose.yml -f compose.production.yml exec -T probe openssl x509 -in /var/lib/netpassport/probe-tls.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':'
+```
+
+Copy the result over an authenticated channel, such as your SSH session. The app
+host needs it in the next section, and the Windows operator needs it to verify
+the deployment.
+
 ## 2. App host (`app.example.net`)
 
 Point DNS (`A`/`AAAA`) for `app.example.net` to the app host before starting
@@ -128,6 +140,7 @@ test ! -e .env || { printf '%s\n' 'Existing .env. Preserve its secrets.' >&2; ex
 {
   printf 'NETPASSPORT_APP_HOST=%s\n' 'app.example.net'
   printf 'NETPASSPORT_PROBE_URL=%s\n' 'http://probe.example.net:8000'
+  printf 'NETPASSPORT_PROBE_FINGERPRINT=%s\n' '<64 hex characters>' # from the probe VPS
   for key in POSTGRES_PASSWORD REDIS_PASSWORD RATE_SECRET; do
     secret=$(openssl rand -hex 32) || exit 1
     printf 'NETPASSPORT_%s=%s\n' "$key" "$secret"
@@ -136,6 +149,18 @@ test ! -e .env || { printf '%s\n' 'Existing .env. Preserve its secrets.' >&2; ex
 docker compose -p netpassport-app -f docker-compose.app.yml config --quiet
 docker compose -p netpassport-app -f docker-compose.app.yml up -d --build --wait
 docker compose -p netpassport-app -f docker-compose.app.yml ps
+```
+
+The API reads the probe's configuration over plain HTTP, so it compares the
+certificate in that configuration with `NETPASSPORT_PROBE_FINGERPRINT`. If they
+differ, the API logs `probe_fingerprint_mismatch` and answers
+`/v1/probe/config` with 503, and clients report that they could not verify the
+certificate. The app stack will not start without a pin. Update it and rerun
+`up -d` whenever the probe gets a new certificate, for example after its
+`probe-salt` volume is removed. From any computer, confirm the pin is accepted:
+
+```powershell
+Invoke-RestMethod -Uri 'https://app.example.net/v1/probe/config'
 ```
 
 Avoid printing the resolved Compose configuration because it contains secrets.
@@ -149,16 +174,9 @@ minute.
 
 ## 3. Verify externally
 
-From the probe VPS, obtain the generated production probe certificate's
-SHA-256 fingerprint and copy it over an authenticated channel to the Windows
-operator:
-
-```bash
-docker compose -p netpassport-probe -f docker-compose.yml -f compose.production.yml exec -T probe openssl x509 -in /var/lib/netpassport/probe-tls.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':'
-```
-
-From Windows on **another network**, use PowerShell and Python 3.12. Repeat
-from each trial network whose firewall rules you want to verify:
+From Windows on **another network**, use PowerShell and Python 3.12 with the
+fingerprint you saved from the probe VPS. Repeat from each trial network whose
+firewall rules you want to verify:
 
 ```powershell
 ./scripts/verify-deploy.ps1 -ProbeHost probe.example.net -Fingerprint '<64 hex characters>' -ApiUrl https://app.example.net

@@ -33,7 +33,12 @@ from netpassport_server.reports import (
     search_networks,
 )
 from netpassport_server.settings import Settings, database, sessions
-from netpassport_server.store import ScanConflict, create_scan, publish_pending
+from netpassport_server.store import (
+    ScanConflict,
+    create_scan,
+    delete_scan,
+    publish_pending,
+)
 
 UPLOAD_SECONDS = 10
 HTTP_METHODS = {"GET", "POST", "HEAD", "OPTIONS", "PUT", "PATCH", "DELETE"}
@@ -70,7 +75,11 @@ async def read_upload(request: Request) -> ScanUpload:
         raise HTTPException(422, "Invalid scan payload") from None
 
 
-def probe_config(url: str) -> bytes:
+class UntrustedProbe(ValueError):
+    """The probe advertises a certificate other than the one the operator pinned."""
+
+
+def probe_config(url: str, fingerprint: str | None = None) -> bytes:
     probe = urlsplit(url)
     if not probe.hostname or probe.scheme not in {"http", "https"}:
         raise ValueError("Invalid probe origin")
@@ -86,8 +95,14 @@ def probe_config(url: str) -> bytes:
         if response.status != 200:
             raise OSError("Probe configuration unavailable")
         data = response.read(16_385)
-        if len(data) > 16_384 or not isinstance(json.loads(data), dict):
+        document = json.loads(data) if len(data) <= 16_384 else None
+        if not isinstance(document, dict):
             raise ValueError("Invalid probe configuration")
+        if (
+            fingerprint is not None
+            and document.get("tls_fingerprint_sha256") != fingerprint
+        ):
+            raise UntrustedProbe("The probe certificate does not match the pin")
         return data
     finally:
         connection.close()
@@ -184,6 +199,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         upload = await read_upload(request)
         return await run_in_threadpool(accept, upload, request.state.request_id)
 
+    @app.delete("/v1/scans/{scan_id}", status_code=204)
+    def delete(scan_id: UUID, request: Request) -> None:
+        check_rate(request.client.host if request.client else "")
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        try:
+            deleted = scheme.lower() == "bearer" and delete_scan(
+                factory, scan_id, token
+            )
+        except SQLAlchemyError:
+            raise HTTPException(503, "Scan deletion temporarily unavailable") from None
+        # Scan IDs are public, so a wrong token looks the same as a missing scan.
+        if not deleted:
+            raise HTTPException(404, "Report not found")
+
     @app.get("/v1/reports/{slug}")
     def get_report(slug: str) -> Report:
         if re.fullmatch(r"[A-Za-z0-9_-]{16}", slug) is None:
@@ -223,8 +252,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def get_probe_config() -> Response:
         try:
             return Response(
-                probe_config(config.probe_url), media_type="application/json"
+                probe_config(config.probe_url, config.probe_fingerprint),
+                media_type="application/json",
             )
+        except UntrustedProbe:
+            log_event(logging.ERROR, "probe_fingerprint_mismatch")
+            raise HTTPException(503, "Probe configuration unavailable") from None
         except (OSError, ValueError, http.client.HTTPException):
             raise HTTPException(503, "Probe configuration unavailable") from None
 

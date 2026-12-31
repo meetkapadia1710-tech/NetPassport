@@ -25,3 +25,8 @@ publishes outstanding scans, so a temporary queue failure after storage can
 recover. It acknowledges a job after processing and uses the scan ID to
 avoid double counting reclaimed or duplicate messages. Failed jobs retry
 before moving to the dead-letter stream.
+
+Jobs stay in the stream until they are handled. If the stream is empty while
+scans published over a minute ago are still unfinished, Redis lost their jobs.
+The worker checks for this at startup and every 30 seconds and publishes those
+scans again.

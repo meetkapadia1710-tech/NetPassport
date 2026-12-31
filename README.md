@@ -43,7 +43,8 @@ py -3.12 -m venv .venv
 
 Add `--upload` to see the exact payload and decide whether to submit it to
 the local API. The report slug in the printed API link also opens in the
-dashboard. Use `history` to see saved scans and links.
+dashboard. Use `history` to see saved scans and links, and `delete <scan-id>` to
+permanently delete a report you uploaded.
 
 To scan a real network, point the client at your own deployed probe and at the
 API deployed with it, so you measure the path out of that network:

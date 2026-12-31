@@ -86,6 +86,18 @@ for consent. Use `--yes` for unattended uploads with the same preview.
 `--api` or `NETPASSPORT_API_URL` selects the backend and defaults to
 `http://127.0.0.1:8000`. Successful uploads print a link to the backend report.
 
+To permanently delete a report you uploaded, pass its scan ID from
+`netpassport history`:
+
+```powershell
+netpassport delete <scan-id>
+```
+
+Only the installation that uploaded a report can delete it, because the request
+carries a secret derived from the local history file. The backend must be at
+least as new as the client. Older backends reject uploads from newer clients.
+[Retention and deletion](PRIVACY.md#retention-and-deletion)
+
 When a consented upload encounters a temporary failure, the client retains
 it in a local SQLite queue. The next scan with `--upload` for the same backend
 shows those queued payloads before asking for consent again. Declining leaves

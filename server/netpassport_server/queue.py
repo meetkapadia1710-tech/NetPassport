@@ -56,6 +56,10 @@ class ScanQueue:
     def publish(self, scan_id: UUID) -> None:
         self.redis.xadd(self.stream, {"scan_id": str(scan_id)})
 
+    def has_jobs(self) -> bool:
+        """Jobs stay in the stream until handled, including ones being worked on."""
+        return self.redis.xlen(self.stream) != 0
+
     def read(self, consumer: str) -> list[Job]:
         pending = cast(
             list[Pending],

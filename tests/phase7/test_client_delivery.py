@@ -5,12 +5,13 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
 from netpassport.history import HistoryStore, PendingUpload
 from netpassport.models import CheckEntry, ScanReport
-from netpassport.upload import build_upload_payload
+from netpassport.upload import build_upload_payload, delete_report
 from tests.phase6.test_backend_integration import Backend, wait_for
 from tests.phase6.test_backend_integration import backend as backend
 from tests.phase6.test_backend_integration import (
@@ -182,6 +183,34 @@ def test_two_installs_share_a_group_and_private_keys_stay_separate(
         )
         == 3
     )
+
+
+@pytest.mark.integration
+def test_only_the_uploading_install_can_delete_its_report(
+    backend: Backend, tmp_path: Path
+) -> None:
+    base = origin(backend)
+    uploader, other = tmp_path / "uploader", tmp_path / "other"
+    output = cli(
+        uploader, "scan", "--probe", "127.0.0.1", "--upload", "--api", base, "--yes"
+    )
+    payload = json.loads(previews(output)[0])
+    scan_id, [link] = payload["scan_id"], links(output)
+    report = link.removeprefix(base)
+    assert backend.request(report)[0] == 200
+
+    stranger = HistoryStore(other / "history.sqlite3")
+    error = delete_report(base, UUID(scan_id), stranger.salt())
+    assert error is not None and "no report that this installation" in error
+    assert backend.request(report)[0] == 200
+
+    assert "Nothing deleted" in cli(uploader, "delete", scan_id, confirmation="n\n")
+    assert backend.request(report)[0] == 200
+    assert "Report deleted." in cli(uploader, "delete", scan_id, "--yes")
+    assert backend.request(report)[0] == 404
+    assert backend.counts()["networks"] == 0
+    history = cli(uploader, "history")
+    assert "deleted" in history and link not in history
 
 
 @pytest.fixture

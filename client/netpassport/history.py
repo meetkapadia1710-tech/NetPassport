@@ -10,7 +10,9 @@ from uuid import UUID
 
 from netpassport.models import ScanReport
 
-HistoryStatus = Literal["local", "declined", "queued", "uploaded", "rejected"]
+HistoryStatus = Literal[
+    "local", "declined", "queued", "uploaded", "rejected", "deleted"
+]
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS installation (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -129,6 +131,22 @@ class HistoryStore:
                 "payload = CASE WHEN ? = 'queued' THEN payload ELSE NULL END "
                 "WHERE scan_id = ? AND status = 'queued'",
                 (status, report_url, error, status, str(scan_id)),
+            )
+
+    def uploaded_to(self, scan_id: UUID) -> str | None:
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT api_url FROM history WHERE scan_id = ? AND status = 'uploaded'",
+                (str(scan_id),),
+            ).fetchone()
+        return str(row[0]) if row is not None else None
+
+    def mark_deleted(self, scan_id: UUID) -> None:
+        with self.connection() as conn:
+            conn.execute(
+                "UPDATE history SET status = 'deleted', report_url = NULL "
+                "WHERE scan_id = ? AND status = 'uploaded'",
+                (str(scan_id),),
             )
 
     def recent(self, limit: int) -> list[HistoryItem]:

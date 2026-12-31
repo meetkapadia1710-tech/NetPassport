@@ -6,6 +6,7 @@ import json
 import re
 import sys
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass
 from time import sleep
 from typing import Literal
@@ -32,6 +33,7 @@ from netpassport.upload_schema import (
     METRICS,
     ScanUpload,
     UploadedCheck,
+    delete_key,
     valid_hop,
     valid_metric,
 )
@@ -106,6 +108,12 @@ def network_key(
     return hmac.new(salt, material, hashlib.sha256).hexdigest()
 
 
+def delete_token(salt: bytes, scan_id: UUID) -> str:
+    """The secret that deletes one scan. Only this installation can derive it."""
+    material = b"netpassport/delete/v1\0" + scan_id.bytes
+    return hmac.new(salt, material, hashlib.sha256).hexdigest()
+
+
 def sanitized_hops(value: JsonValue) -> JsonValue:
     if not isinstance(value, list):
         return None
@@ -127,6 +135,7 @@ def build_upload_payload(
     label: str | None = None,
     *,
     private: bool = False,
+    delete_salt: bytes | None = None,
 ) -> ScanUpload:
     asn = build_asn_upload_payload(report)["asn"]
     checks: list[UploadedCheck] = []
@@ -154,6 +163,11 @@ def build_upload_payload(
         network_key=network_key(shared_key, salt, report.scan_id, private=private),
         asn=asn,
         label=label,
+        delete_key=(
+            delete_key(delete_token(delete_salt, report.scan_id))
+            if delete_salt is not None
+            else None
+        ),
         checks=checks,
     )
 
@@ -172,26 +186,29 @@ class UploadOutcome:
     error: str | None = None
 
 
-def post_scan(job: PendingUpload) -> UploadReply:
-    location = urlsplit(job.api_url)
+def connect(api_url: str) -> http.client.HTTPConnection:
+    location = urlsplit(api_url)
     assert location.hostname is not None
     connection_type = (
         http.client.HTTPSConnection
         if location.scheme == "https"
         else http.client.HTTPConnection
     )
-    with_connection = connection_type(location.hostname, location.port, timeout=3)
-    try:
-        body = job.payload.encode()
-        if len(body) > MAX_SCAN_BYTES:
-            return UploadReply(413, b"")
-        with_connection.request(
+    return connection_type(location.hostname, location.port, timeout=3)
+
+
+def post_scan(job: PendingUpload) -> UploadReply:
+    body = job.payload.encode()
+    if len(body) > MAX_SCAN_BYTES:
+        return UploadReply(413, b"")
+    with closing(connect(job.api_url)) as connection:
+        connection.request(
             "POST",
-            location.path + "/v1/scans",
+            urlsplit(job.api_url).path + "/v1/scans",
             body,
             {"Content-Type": "application/json"},
         )
-        response = with_connection.getresponse()
+        response = connection.getresponse()
         delay = (response.getheader("Retry-After") or "").strip()
         seconds = (
             int(delay)
@@ -199,8 +216,28 @@ def post_scan(job: PendingUpload) -> UploadReply:
             else 0
         )
         return UploadReply(response.status, response.read(MAX_RESPONSE + 1), seconds)
-    finally:
-        with_connection.close()
+
+
+def delete_report(api_url: str, scan_id: UUID, salt: bytes) -> str | None:
+    """Delete an uploaded report. Returns the reason if it could not be deleted."""
+    try:
+        with closing(connect(api_url)) as connection:
+            connection.request(
+                "DELETE",
+                f"{urlsplit(api_url).path}/v1/scans/{scan_id}",
+                headers={"Authorization": f"Bearer {delete_token(salt, scan_id)}"},
+            )
+            status = connection.getresponse().status
+    except (OSError, http.client.HTTPException):
+        return "Backend unavailable. Try again later."
+    if status == 204:
+        return None
+    if status == 404:
+        return (
+            "The backend has no report that this installation can delete. "
+            "It may already be gone."
+        )
+    return f"Backend returned HTTP {status}."
 
 
 def try_upload(

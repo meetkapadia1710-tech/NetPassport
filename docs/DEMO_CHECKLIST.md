@@ -133,8 +133,8 @@ volume (`/var/lib/netpassport/probe-tls.key` and
 `/var/lib/netpassport/probe-tls.pem`), and refuses to start if any committed
 fixture certificate is present.
 
-Save the live production probe's expected TLS SHA-256 fingerprint on the Linux
-probe VPS for external verification:
+Print the live production probe's TLS SHA-256 fingerprint on the probe VPS. You
+need it for the app host's `.env` and for external verification:
 
 ```bash
 docker compose -p netpassport-probe -f docker-compose.yml -f compose.production.yml exec -T probe openssl x509 -in /var/lib/netpassport/probe-tls.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':'
@@ -171,6 +171,7 @@ test ! -e .env || { printf '%s\n' 'Existing .env. Preserve its secrets.' >&2; ex
 {
   printf 'NETPASSPORT_APP_HOST=%s\n' 'app.example.net'
   printf 'NETPASSPORT_PROBE_URL=%s\n' 'http://probe.example.net:8000'
+  printf 'NETPASSPORT_PROBE_FINGERPRINT=%s\n' '<64 hex characters>' # from the probe VPS
   for key in POSTGRES_PASSWORD REDIS_PASSWORD RATE_SECRET; do
     secret=$(openssl rand -hex 32) || exit 1
     printf 'NETPASSPORT_%s=%s\n' "$key" "$secret"
@@ -185,6 +186,13 @@ Confirm HTTPS health from a terminal:
 
 ```powershell
 Invoke-RestMethod -Uri 'https://app.example.net/healthz'
+```
+
+Confirm the API accepts the probe's certificate. A 503 here means the
+fingerprint in `.env` does not match the probe:
+
+```powershell
+Invoke-RestMethod -Uri 'https://app.example.net/v1/probe/config'
 ```
 
 ## 4. Verify externally from another network
@@ -219,8 +227,9 @@ $env:NETPASSPORT_API_URL = 'https://app.example.net'
    netpassport scan --upload --label "Home network"
    ```
 
-   Review the consent preview, approve with `y`, open the printed report URL in
-   the browser (`https://app.example.net/reports/<slug>`), capture a screenshot,
+   Review the consent preview and approve with `y`. The printed link ends in
+   `/v1/reports/<slug>` and opens the raw JSON. For the visual report, remove
+   `/v1` from it: `https://app.example.net/reports/<slug>`. Capture a screenshot
    and log the results in `docs/RESULTS_TEMPLATE.md`.
 
 2. **Network 2 (e.g., Campus / Office network):**

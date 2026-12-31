@@ -57,6 +57,7 @@ def test_accepts_valid_payload() -> None:
         ("mac", "02:33:44:55:66:77"),
         ("assessment", {"score": 100}),
         ("network_key", "192.168.1.11"),
+        ("delete_key", "not a hash"),
         ("asn", True),
         ("duration_ms", "1200"),
         ("created_at", "2026-12-04T08:00:00"),
