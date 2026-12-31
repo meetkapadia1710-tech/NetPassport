@@ -231,7 +231,7 @@ def ssh_chaos() -> Iterator[int]:
 
     try:
         compose("up", "-d", "--wait", "--wait-timeout", "30", "probe-verdict")
-        yield 48000
+        yield 30000
     finally:
         compose("rm", "--stop", "--force", "probe-verdict")
 

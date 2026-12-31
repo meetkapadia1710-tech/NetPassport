@@ -42,7 +42,7 @@ def quality_probe(request: pytest.FixtureRequest) -> Iterator[ProbeTarget]:
             chaos=chaos,
             timeout=45,
         )
-        yield ProbeTarget("localhost", 38000)
+        yield ProbeTarget("localhost", 29000)
     finally:
         compose("rm", "--stop", "--force", "probe-quality", chaos=chaos)
 
